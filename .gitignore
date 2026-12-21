@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+*.user
+.vs/
+.idea/
+.vscode/
+artifacts/
+dist/
+*.dll
+*.pdb
+*.log

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Behavioural tests for the Unity-free code (src/DynamicDestruction/Pure, Framework/Pure).
+       No game or Unity references. Exit code = number of failed checks. -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);OFFLINE_TESTS</DefineConstants>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\DynamicDestruction\Pure\**\*.cs" LinkBase="Pure" />
+    <Compile Include="..\..\src\DynamicDestruction\Framework\Pure\*.cs" LinkBase="Framework" />
+  </ItemGroup>
+</Project>

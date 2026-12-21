@@ -1,0 +1,74 @@
+# Dynamic Destruction
+
+Dynamic Destruction 1.0.0 lets explosions, breaching charges, a sledgehammer and a blowtorch cut real openings into interior walls, floors, fences and doors on every map. You can see, shoot and walk through the openings. Prapor sells the new tools at loyalty level 1.
+
+![A wall opened by a grenade launcher on Factory](https://raw.githubusercontent.com/itsRipper/DynamicDestruction/main/media/HoleFactory.png)
+
+## Tools
+
+| Item | Prapor LL1 | Use |
+|---|---:|---|
+| S-9 Black Sledgehammer | 45,000 RUB | Melee slot. One overhead slam opens plaster, drywall and wood. |
+| BT-43 Industrial Blowtorch | 15,000 RUB | Melee slot, quick slot or the blowtorch key. Hold fire close to a surface and trace a cut. |
+| TP-200 TNT brick | 35,000 RUB | TNT key while facing a wall, or "Place TNT" in a closed door's menu. |
+| C4 breaching pack | 65,000 RUB | C4 key while facing a wall, or "Place C4" in a closed door's menu. Opens a wider breach. |
+
+Grenades, grenade launchers and rockets open walls too. Charges explode after a short fuse, can be used once per raid and stay in your inventory.
+
+## Features
+
+- Openings break unevenly along the material, with broken edges, rebar in concrete, falling pieces, dust and rubble.
+- Plaster, drywall and wood break easily; brick, concrete and metal take more.
+- Charges blow doors out of their frames.
+- Destruction sounds for breaking walls, landing debris, charges and the blowtorch.
+- Exterior walls, roofs, vehicles and furniture stay intact.
+
+## Screenshots
+
+![Openings in a Streets of Tarkov building](https://raw.githubusercontent.com/itsRipper/DynamicDestruction/main/media/StreetsDestruction.png)
+
+![Holes from a grenade launcher](https://raw.githubusercontent.com/itsRipper/DynamicDestruction/main/media/LauncherHoles.png)
+
+![Cutting through a grate with the BT-43 blowtorch](https://raw.githubusercontent.com/itsRipper/DynamicDestruction/main/media/Blowtorch.png)
+
+## Known limitations
+
+- Single-player only. Fika is not supported.
+- Bots do not walk through openings.
+- Enlarging the same opening again and again leaves extra broken edges and rebar.
+- Loot on a collapsing floor stays where it was. Structural collapse is experimental and off by default.
+- Streets of Tarkov can stutter briefly when the first wall opens.
+
+## Requirements
+
+- SPT 4.1.6 (Escape from Tarkov 0.16.9.40743).
+
+## Installation
+
+Close the game and server, then extract `DynamicDestruction-1.0.0.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
+
+## Configuration
+
+Use the BepInEx configuration manager (F12) or edit `BepInEx/config/itsripper.dynamicdestruction.cfg`.
+
+| Setting | Default | Description |
+|---|---|---|
+| Keys: PlaceC4, PlaceTNT, Blowtorch | Numpad 9, 8, 7 | Place a charge on the wall in front of you; draw or put away the blowtorch. |
+| Destruction: ExplosionStrength | 1 | Size of openings from explosions. |
+| Destruction: ChargeFuseSeconds | 3 | Fuse time of placed charges. |
+| Destruction: StructuralCollapse | false | Let unsupported walls and floors collapse (experimental). |
+| Effects: DestructionSounds, DestructionVolume | true, 1 | Destruction sounds and their volume. |
+| Effects: OpeningDetail | true | Rebar and broken edges in openings. |
+| Debris: Enabled, MaxPieces | true, 160 | Falling debris and its limit. |
+
+## Uninstallation
+
+Sell or discard the S-9, BT-43 and C4 pack from each profile, including insurance returns and mail. Then delete `BepInEx/plugins/DynamicDestruction` and `SPT_Runtime/user/mods/DynamicDestruction`.
+
+## Building
+
+See [Building Dynamic Destruction](docs/BUILDING.md).
+
+## Licence
+
+MIT.

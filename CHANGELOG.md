@@ -1,0 +1,12 @@
+# Changelog
+
+## 1.0.0
+
+First release.
+
+- Grenades, grenade launchers, rockets and placed charges open holes in interior walls, floors, fences and doors on every map. Bullets, movement and visibility follow the openings.
+- Openings break unevenly along the material, with broken edges, rebar in concrete, falling pieces, dust and rubble.
+- Added the S-9 sledgehammer, BT-43 blowtorch and C4 breaching pack, and made the TP-200 TNT brick a breaching charge. Prapor sells them at loyalty level 1.
+- Charges can be placed on walls with a key or on closed doors from the interaction menu, and blow doors out of their frames.
+- Added destruction sounds for breaking walls, landing debris, charges and the blowtorch.
+- Keys, explosion strength, fuse time, debris and sounds are configurable.

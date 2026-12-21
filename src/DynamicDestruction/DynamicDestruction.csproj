@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    BepInEx 5 client plugin for SPT 4.1.6 / EFT 0.16.9.40743 (Unity 2022.3.43f1, Mono).
+    Game, BepInEx and Harmony assemblies are referenced from SptRoot and never copied or committed.
+      dotnet build src\DynamicDestruction -c Release -p:SptRoot=<SPT folder>
+    or set SPT_ROOT.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>DynamicDestruction</AssemblyName>
+    <RootNamespace>DynamicDestruction</RootNamespace>
+    <Version>1.0.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))=/_/</PathMap>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <DebugType>portable</DebugType>
+    <SptRoot Condition="'$(SptRoot)' == ''">$(SPT_ROOT)</SptRoot>
+    <Managed>$(SptRoot)\EscapeFromTarkov_Data\Managed</Managed>
+  </PropertyGroup>
+
+  <Target Name="RequireSptRoot" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(Managed)\Assembly-CSharp.dll')"
+           Text="SPT installation not found. Pass -p:SptRoot=&lt;SPT folder&gt; or set SPT_ROOT (looked for $(Managed)\Assembly-CSharp.dll)." />
+  </Target>
+
+  <ItemGroup>
+    <GameReference Include="Assembly-CSharp;Comfort;Comfort.Unity;Sirenix.Serialization;UnityEngine.ImageConversionModule;UnityEngine;UnityEngine.CoreModule;UnityEngine.PhysicsModule;UnityEngine.TerrainPhysicsModule;UnityEngine.InputLegacyModule;UnityEngine.ParticleSystemModule;UnityEngine.AudioModule;UnityEngine.AnimationModule;AnimationSystem.Types" />
+    <Reference Include="@(GameReference)">
+      <HintPath>$(Managed)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx"><HintPath>$(SptRoot)\BepInEx\core\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(SptRoot)\BepInEx\core\0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

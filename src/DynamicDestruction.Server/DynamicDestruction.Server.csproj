@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SPT 4 server mod. Compiles against the server assemblies of the SPT install (never copied). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>DynamicDestruction.Server</AssemblyName>
+    <RootNamespace>DynamicDestruction.Server</RootNamespace>
+    <Version>1.0.0</Version>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <SptRoot Condition="'$(SptRoot)' == ''">$(SPT_ROOT)</SptRoot>
+    <Runtime>$(SptRoot)\SPT_Runtime</Runtime>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType>None</DebugType>
+  </PropertyGroup>
+  <Target Name="RequireSptRoot" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(Runtime)\SPTarkov.Server.Core.dll')" Text="SPT server not found. Pass -p:SptRoot=&lt;install&gt; or set SPT_ROOT." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="../DynamicDestruction/ToolIds.cs" Link="ToolIds.cs" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ServerReference Include="SPTarkov.Server.Core;SPTarkov.Common;SPTarkov.DI;SPTarkov.Reflection;SemanticVersioning;0Harmony" />
+    <Reference Include="@(ServerReference)">
+      <HintPath>$(Runtime)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

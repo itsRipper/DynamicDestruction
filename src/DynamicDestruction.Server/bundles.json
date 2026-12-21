@@ -1,0 +1,5 @@
+{
+  "manifest": [
+    { "key": "dynamicdestruction/dd_c4.bundle", "dependencyKeys": ["shaders", "cubemaps"] }
+  ]
+}

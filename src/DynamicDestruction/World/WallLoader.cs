@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using BepInEx.Logging;
+using DynamicDestruction.Framework;
+using DynamicDestruction.Pure.Assets;
+using DynamicDestruction.Pure.Discovery;
+using DynamicDestruction.Pure.Geometry;
+using DynamicDestruction.Pure.Walls;
+
+namespace DynamicDestruction.World;
+
+// Loads dormant walls one at a time on a worker: their meshes from the game files, checked against the live
+// fingerprints, then fitted to the panel. The result is applied on the main thread.
+internal sealed class WallLoader
+{
+    private readonly ManualLogSource _log;
+    private readonly RaidWork _work;
+    private readonly MeshSlotRegistry _slots;
+    private readonly Func<SceneIndex> _scene;
+    private readonly Action<LiveWall, int, double> _ready;
+    private readonly LinkedList<LiveWall> _queue = new();
+    private readonly object _lock = new();
+    private bool _running;
+
+    public WallLoader(ManualLogSource log, RaidWork work, MeshSlotRegistry slots, Func<SceneIndex> scene, Action<LiveWall, int, double> ready)
+    {
+        _log = log;
+        _work = work;
+        _slots = slots;
+        _scene = scene;
+        _ready = ready;
+    }
+
+    // Set on the main thread once the game files are indexed; nothing loads before.
+    public GameMeshLibrary? Library { get; set; }
+
+    public int Queued
+    {
+        get { lock (_lock) return _queue.Count; }
+    }
+
+    public bool Busy
+    {
+        get { lock (_lock) return _running || _queue.Count > 0; }
+    }
+
+    public void Request(LiveWall wall)
+    {
+        if (wall.Status != WallStatus.Dormant || Library == null) return;
+        if (!wall.CandidatesAdded)
+        {
+            try { _slots.AddCandidates(wall, _scene()); }
+            catch (Exception exception) { _log.LogError(TraceLine.Format("DD_WALL_FAILED", ("wall", wall.Id), ("stage", "candidates"), ("error", exception.Message))); }
+        }
+        wall.Status = WallStatus.Preparing;
+        lock (_lock) _queue.AddLast(wall);
+        Kick();
+    }
+
+    // A direct hit should not wait behind speculative nearby floors or blast scans.
+    public void Prioritize(LiveWall wall)
+    {
+        if (wall.Status != WallStatus.Preparing) return;
+        lock (_lock)
+        {
+            var node = _queue.Find(wall);
+            if (node == null || node == _queue.First) return;
+            _queue.Remove(node);
+            _queue.AddFirst(node);
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_lock) _queue.Clear();
+    }
+
+    private void Kick()
+    {
+        lock (_lock)
+        {
+            if (_running || _queue.Count == 0) return;
+            _running = true;
+        }
+        var work = _work;
+        work.Wake = true;
+        var library = Library!;
+        var cancel = work.Cancellation;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            while (true)
+            {
+                LiveWall wall;
+                lock (_lock)
+                {
+                    if (_queue.Count == 0 || cancel.IsCancellationRequested)
+                    {
+                        _running = false;
+                        return;
+                    }
+                    wall = _queue.First!.Value;
+                    _queue.RemoveFirst();
+                }
+                try { PrepareOnWorker(library, wall); }
+                catch (Exception exception)
+                {
+                    work.Post(() =>
+                    {
+                        wall.Status = WallStatus.Failed;
+                        _log.LogError(TraceLine.Format("DD_WALL_FAILED", ("wall", wall.Id), ("stage", "prepare"), ("error", exception.ToString())));
+                    });
+                }
+            }
+        });
+    }
+
+    private void PrepareOnWorker(GameMeshLibrary library, LiveWall wall)
+    {
+        var timer = Stopwatch.StartNew();
+        string? failure = null;
+        var loaded = 0;
+        var unloadable = 0;
+        var slots = wall.Slots.ToArray();
+        foreach (var slot in slots)
+        {
+            if (slot.Part != null || slot.Unloadable) continue;
+            try
+            {
+                var fingerprint = slot.Fingerprint;
+                var asset = library.Load(fingerprint.Name, fingerprint.VertexCount, fingerprint.SubMeshCount, out var detail,
+                    (UnityMeshes.Vec(fingerprint.Bounds.center), UnityMeshes.Vec(fingerprint.Bounds.extents)), slot.Address);
+                var data = asset != null ? MeshData.FromAsset(asset) : null;
+                if (data != null && asset!.Packed && fingerprint.Layout != null && !fingerprint.Layout.SameAs(data.Layout))
+                    data = data.Repack(fingerprint.Layout);
+                var mismatch = data != null ? fingerprint.Mismatch(data) : detail;
+                if (data == null || mismatch != null)
+                {
+                    // Spatial candidates include props and meshes outside the scene files: they are left out
+                    // and the fit decides whether what is left is enough.
+                    slot.Unloadable = true;
+                    unloadable++;
+                    continue;
+                }
+                slot.Part = new SurgeryPart(fingerprint.Name, slot.Role, -1, data, slot.LocalToWorld, slot.Uses.ToArray());
+                loaded++;
+            }
+            catch (Exception)
+            {
+                slot.Unloadable = true;
+                unloadable++;
+            }
+        }
+        string? fitText = null;
+        WallDefinition? fitted = null;
+        HashSet<MeshSlot>? selected = null;
+        try
+        {
+            var used = new List<MeshSlot>(slots.Length);
+            var parts = new List<SurgeryPart>(slots.Length);
+            var shells = new List<string>(slots.Length);
+            var ballistic = new List<string?>(slots.Length);
+            var visual = new List<string?>(slots.Length);
+            foreach (var slot in slots)
+            {
+                if (slot.Part == null) continue;
+                used.Add(slot);
+                parts.Add(slot.Part);
+                shells.Add(slot.ShellKey);
+                ballistic.Add(slot.Ballistic);
+                visual.Add(slot.VisualMaterial);
+            }
+            var fit = wall.ContactSlot == null
+                ? WallFit.Run(wall.Definition, parts, shells, ballistic, visual)
+                : ContactPatch.Fit(wall.Definition, parts, shells, ballistic, visual, used.IndexOf(wall.ContactSlot), wall.Unpaired);
+            fitText = fit + " unloadable=" + unloadable;
+            if (!fit.Ok) failure = "fit: " + fit.Problem;
+            else
+            {
+                fitted = fit.Definition;
+                selected = new HashSet<MeshSlot>();
+                for (var index = 0; index < used.Count; index++)
+                    if (fit.Selected[index]) selected.Add(used[index]);
+            }
+            if (fitted != null && WallMaterials.Fortified(fitted)) failure = "fortified " + fitted.Material;
+        }
+        catch (Exception exception) { failure = "fit: " + exception.Message; }
+        var ms = timer.Elapsed.TotalMilliseconds;
+        _work.Post(() => Prepared(wall, failure, loaded, ms, fitted, selected, fitText));
+    }
+
+    private void Prepared(LiveWall wall, string? failure, int loaded, double ms, WallDefinition? fitted, HashSet<MeshSlot>? selected, string? fit)
+    {
+        if (failure != null)
+        {
+            // Panels that do not fit their meshes are expected (trusses, invisible blockers): they stay intact.
+            wall.Protected = fitted != null && WallMaterials.Fortified(fitted);
+            wall.Status = WallStatus.Failed;
+            _log.LogDebug(TraceLine.Format("DD_WALL_SKIPPED", ("wall", wall.Id), ("reason", failure.Length > 200 ? failure.Substring(0, 200) : failure)));
+            return;
+        }
+        if (fitted != null)
+        {
+            if (selected != null)
+                foreach (var slot in wall.Slots.ToArray())
+                    if (!selected.Contains(slot))
+                    {
+                        wall.Slots.Remove(slot);
+                        slot.Walls.Remove(wall);
+                    }
+            wall.Refit(fitted);
+            wall.Shells.Clear();
+            foreach (var shell in fitted.Shells) wall.Shells.Add(_slots.Shell(shell.Path));
+            foreach (var slot in wall.Slots)
+                foreach (var filter in slot.Filters)
+                {
+                    var renderer = filter != null ? filter.GetComponent<UnityEngine.Renderer>() : null;
+                    if (renderer != null) wall.Renderers.AddUnique(renderer);
+                }
+        }
+        wall.Fit = fit;
+        var pending = wall.Pending.Count;
+        var opened = wall.ApplyPending();
+        _log.LogDebug(TraceLine.Format("DD_WALL_FIT", ("wall", wall.Id), ("material", wall.Definition.Material), ("openEnergy", wall.Definition.Damage.OpenEnergy),
+            ("pending", pending), ("changed", opened), ("result", fit)));
+        wall.Status = WallStatus.Ready;
+        _ready(wall, loaded, ms);
+    }
+}
