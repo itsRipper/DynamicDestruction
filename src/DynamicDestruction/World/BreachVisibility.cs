@@ -173,7 +173,7 @@ internal sealed class BreachVisibility
         if (added == 0) return;
         _gate.Reset();
         StartCellScan();
-        _log.LogInfo(TraceLine.Format("DD_BREACH_VIS_INDEX", ("walls", _views.Count), ("added", added), ("crossGroups", crossGroups), ("indexed", _entries.Count),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREACH_VIS_INDEX", ("walls", _views.Count), ("added", added), ("crossGroups", crossGroups), ("indexed", _entries.Count),
             ("bake", _bakeState), ("bakeCells", _bake?.CellCount ?? 0), ("cellScan", _cellScan != null ? "worker" : "none"), ("indexMs", indexMs),
             ("ms", timer.Elapsed.TotalMilliseconds)));
     }
@@ -223,7 +223,7 @@ internal sealed class BreachVisibility
                 if (_views.TryGetValue(_cellScanWalls[index], out var views)) views.Cells = result[index];
                 total += result[index].Count;
             }
-            _log.LogInfo(TraceLine.Format("DD_BREACH_VIS_CELLS", ("walls", result.Count), ("wallCells", total), ("workerMs", _cellScanMs), ("waited", wait)));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREACH_VIS_CELLS", ("walls", result.Count), ("wallCells", total), ("workerMs", _cellScanMs), ("waited", wait)));
         }
         catch (Exception exception)
         {
@@ -309,7 +309,7 @@ internal sealed class BreachVisibility
         {
             _nextLog = Time.unscaledTime + LogIntervalSeconds;
             _lastLoggedCount = set.Count;
-            _log.LogDebug(TraceLine.Format("DD_BREACH_VIS", ("forced", set.Count), ("added", _added.Count), ("released", _removed.Count), ("views", views),
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREACH_VIS", ("forced", set.Count), ("added", _added.Count), ("released", _removed.Count), ("views", views),
                 ("tested", tested), ("indexed", _entries.Count), ("ms", ms), ("frame", Time.frameCount)));
         }
         LogStats();
@@ -493,7 +493,7 @@ internal sealed class BreachVisibility
             fallbacks += (forward == null ? 1 : 0) + (backward == null ? 1 : 0);
             views.Holes.Add(view);
         }
-        _log.LogDebug(TraceLine.Format("DD_BREACH_VIS_PROBE", ("wall", wall.Id), ("revision", views.Revision), ("holes", views.Holes.Count),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREACH_VIS_PROBE", ("wall", wall.Id), ("revision", views.Revision), ("holes", views.Holes.Count),
             ("cells", probedCells), ("candidates", candidates), ("coneOnlySides", fallbacks), ("bake", _bakeState), ("ms", timer.Elapsed.TotalMilliseconds)));
     }
 
@@ -601,7 +601,7 @@ internal sealed class BreachVisibility
         if (Time.unscaledTime < _nextStats) return;
         _nextStats = Time.unscaledTime + StatsIntervalSeconds;
         if (_updates == 0 && _gate.Skipped == 0) return;
-        _log.LogDebug(TraceLine.Format("DD_BREACH_VIS_STATS", ("updates", _updates), ("skipped", _gate.Skipped), ("meanMs", _updates == 0 ? 0 : _totalMs / _updates),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREACH_VIS_STATS", ("updates", _updates), ("skipped", _gate.Skipped), ("meanMs", _updates == 0 ? 0 : _totalMs / _updates),
             ("maxMs", _maxMs), ("tested", _tested), ("forced", ForcedCount), ("toggledOn", _toggledOn), ("released", _releasedCount),
             ("filtered", Interlocked.Exchange(ref _filtered, 0)), ("reenabled", Interlocked.Exchange(ref _reenabled, 0)), ("offScreenSkips", _heldOut), ("bake", _bakeState)));
         _updates = 0;

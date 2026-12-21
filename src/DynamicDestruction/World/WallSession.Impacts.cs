@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Pure.Discovery;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Framework;
@@ -98,7 +99,7 @@ internal sealed partial class WallSession
         if (at == 0) at = Time.realtimeSinceStartupAsDouble;
         if ((source.Blast() || source == ImpactSource.Aimed) && !SupportedOpening(wall, point, source))
         {
-            _log.LogInfo(TraceLine.Format("DD_BOUNDARY", ("wall", wall.Id), ("source", source), ("reason", "no-ground")));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_BOUNDARY", ("wall", wall.Id), ("source", source), ("reason", "no-ground")));
             return false;
         }
         if (wall.Status == WallStatus.Preparing)
@@ -109,7 +110,7 @@ internal sealed partial class WallSession
             wall.NextImpact++;
             wall.LastBlast = position;
             wall.LastStrength = strength;
-            _log.LogDebug(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
             return true;
         }
         var changed = wall.State.Apply(impact);
@@ -126,7 +127,7 @@ internal sealed partial class WallSession
             _doors.Blow(door, position, blast ? strength : 0))
         {
             wall.Blown = true;
-            _log.LogDebug(TraceLine.Format("DD_DOOR_BLOWN", ("wall", wall.Id), ("door", door.name), ("source", source)));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_DOOR_BLOWN", ("wall", wall.Id), ("door", door.name), ("source", source)));
         }
         var outcome = wall.State.LastOutcome;
         var recorded = outcome != ImpactOutcome.Missed && outcome != ImpactOutcome.Duplicate && outcome != ImpactOutcome.Resisted;
@@ -139,10 +140,10 @@ internal sealed partial class WallSession
         }
         // Misses are logged only close by (near-miss tuning), not for every wall in range.
         if (recorded || distance < 6)
-            _log.LogDebug(TraceLine.Format("DD_IMPACT", ("wall", wall.Id), ("status", wall.Status), ("source", source), ("u", point.U), ("v", point.V),
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_IMPACT", ("wall", wall.Id), ("status", wall.Status), ("source", source), ("u", point.U), ("v", point.V),
                 ("planeDistance", distance), ("strength", strength), ("outcome", outcome), ("energy", recorded ? wall.State.LastEnergy : 0), ("changed", changed),
                 ("revision", wall.State.Revision), ("holes", wall.State.Holes.Count), ("openArea", wall.State.OpenArea)));
-        if (recorded) _log.LogDebug(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
+        if (recorded) DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
         if (changed) _work.Wake = true;
         return recorded;
     }
@@ -166,7 +167,7 @@ internal sealed partial class WallSession
         var before = wall.State.Revision;
         if (!ApplyImpact(wall, impact, position) || wall.State.Revision == before) return;
         var prepared = _rebuilds != null && _rebuilds.Publish(preview, wall, impact.Sequence);
-        _log.LogDebug(TraceLine.Format("DD_DETONATE", ("wall", wall.Id), ("source", impact.Source),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_DETONATE", ("wall", wall.Id), ("source", impact.Source),
             ("prepared", prepared), ("frame", Time.frameCount)));
     }
 
@@ -342,7 +343,7 @@ internal sealed partial class WallSession
             if (_hits.Count != 0)
             {
                 foreach (var hit in _hits) Resolve(session, hit, false);
-                session._log.LogDebug(TraceLine.Format("DD_IMPACT_QUERY", ("source", _source), ("exposed", _hits.Count),
+                DetailLog.Source?.LogInfo(TraceLine.Format("DD_IMPACT_QUERY", ("source", _source), ("exposed", _hits.Count),
                     ("resolved", _handled.Count), ("frame", Time.frameCount)));
                 _hits.Clear();
             }

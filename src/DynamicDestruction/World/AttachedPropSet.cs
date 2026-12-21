@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
@@ -51,7 +52,7 @@ internal sealed class AttachedPropSet
         var items = new List<SceneIndex.Item>();
         index.Query(slab, items);
         foreach (var item in items) Consider(item.Target, seen);
-        log.LogDebug(TraceLine.Format("DD_PROPS_SCAN", ("wall", _wall.Id), ("examined", items.Count), ("candidates", _candidates.Count), ("ms", timer.Elapsed.TotalMilliseconds)));
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_PROPS_SCAN", ("wall", _wall.Id), ("examined", items.Count), ("candidates", _candidates.Count), ("ms", timer.Elapsed.TotalMilliseconds)));
     }
 
     public void Apply(IReadOnlyList<ConvexPolygon2> holes, ManualLogSource log)
@@ -86,7 +87,7 @@ internal sealed class AttachedPropSet
             _hidden.Add(target);
             newlyHidden++;
         }
-        log.LogDebug(TraceLine.Format("DD_PROPS", ("wall", _wall.Id), ("hidden", _hidden.Count), ("new", newlyHidden), ("shown", shown),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_PROPS", ("wall", _wall.Id), ("hidden", _hidden.Count), ("new", newlyHidden), ("shown", shown),
             ("keptGrounded", grounded), ("keptLarge", large), ("objects", names.Length == 0 ? "none" : names.ToString())));
     }
 

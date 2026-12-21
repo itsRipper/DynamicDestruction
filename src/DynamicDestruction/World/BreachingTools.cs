@@ -1,5 +1,6 @@
 using System;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Pure.Debris;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Walls;
@@ -303,7 +304,7 @@ internal sealed class BreachingTools
                 if (_progress < 1) return;
                 if (_brick == null || !_walls.CanPlace(wall, _position, _pack) || !_inventory.TrySpendCharge(_brick))
                 {
-                    _log.LogDebug(TraceLine.Format("DD_CHARGE", ("wall", wall.Id), ("state", "refused"), ("material", wall.Definition.Material),
+                    DetailLog.Source?.LogInfo(TraceLine.Format("DD_CHARGE", ("wall", wall.Id), ("state", "refused"), ("material", wall.Definition.Material),
                         ("fortified", WallMaterials.Fortified(wall.Definition))));
                     Cancel();
                     return;
@@ -320,7 +321,7 @@ internal sealed class BreachingTools
                     _position = wall.DoorAnchor.InverseTransformPoint(_position);
                     _normal = wall.DoorAnchor.InverseTransformDirection(_normal);
                 }
-                _log.LogDebug(TraceLine.Format("DD_CHARGE", ("wall", wall.Id), ("state", "placed"), ("pack", _pack), ("frame", Time.frameCount)));
+                DetailLog.Source?.LogInfo(TraceLine.Format("DD_CHARGE", ("wall", wall.Id), ("state", "placed"), ("pack", _pack), ("frame", Time.frameCount)));
                 return;
             }
             if (Time.time >= _nextEffect)

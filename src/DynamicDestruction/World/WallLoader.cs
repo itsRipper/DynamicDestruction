@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Assets;
 using DynamicDestruction.Pure.Discovery;
@@ -197,7 +198,7 @@ internal sealed class WallLoader
             // Panels that do not fit their meshes are expected (trusses, invisible blockers): they stay intact.
             wall.Protected = fitted != null && WallMaterials.Fortified(fitted);
             wall.Status = WallStatus.Failed;
-            _log.LogDebug(TraceLine.Format("DD_WALL_SKIPPED", ("wall", wall.Id), ("reason", failure.Length > 200 ? failure.Substring(0, 200) : failure)));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_SKIPPED", ("wall", wall.Id), ("reason", failure.Length > 200 ? failure.Substring(0, 200) : failure)));
             return;
         }
         if (fitted != null)
@@ -222,7 +223,7 @@ internal sealed class WallLoader
         wall.Fit = fit;
         var pending = wall.Pending.Count;
         var opened = wall.ApplyPending();
-        _log.LogDebug(TraceLine.Format("DD_WALL_FIT", ("wall", wall.Id), ("material", wall.Definition.Material), ("openEnergy", wall.Definition.Damage.OpenEnergy),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_FIT", ("wall", wall.Id), ("material", wall.Definition.Material), ("openEnergy", wall.Definition.Damage.OpenEnergy),
             ("pending", pending), ("changed", opened), ("result", fit)));
         wall.Status = WallStatus.Ready;
         _ready(wall, loaded, ms);
