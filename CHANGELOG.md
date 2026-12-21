@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- The log now only shows startup, a short raid summary, warnings and errors. Detailed logging for troubleshooting can be turned on with Diagnostics > DetailedLogging.
+
 ## 1.0.0
 
 First release.

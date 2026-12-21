@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Structure;
@@ -59,7 +60,7 @@ internal sealed class CollapseDirector
             _pending.RemoveAt(index);
             var wall = _walls[element];
             if (wall == null || wall.Status == WallStatus.Failed) continue;
-            _log.LogDebug(TraceLine.Format("DD_COLLAPSE", ("wall", wall.Id), ("wave", wave), ("reason", reason), ("openArea", wall.State.OpenArea),
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_COLLAPSE", ("wall", wall.Id), ("wave", wave), ("reason", reason), ("openArea", wall.State.OpenArea),
                 ("status", wall.Status), ("frame", Time.frameCount)));
             collapse(wall);
         }
@@ -97,7 +98,7 @@ internal sealed class CollapseDirector
             var jitter = (step.Element % 5) * 0.06f;
             _pending.Add((now + step.Wave * WaveSeconds + jitter, step.Element, step.Wave, step.Reason));
         }
-        _log.LogDebug(TraceLine.Format("DD_STRUCTURE_EVAL", ("steps", steps.Count), ("waves", MaxWave(steps) + 1), ("fallen", _fallen.Count),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_STRUCTURE_EVAL", ("steps", steps.Count), ("waves", MaxWave(steps) + 1), ("fallen", _fallen.Count),
             ("protected", _protected.Count), ("passes", passes), ("ms", timer.Elapsed.TotalMilliseconds)));
     }
 
@@ -141,7 +142,7 @@ internal sealed class CollapseDirector
             if (item.Target == null) continue;
             var interactive = item.Target.GetComponentInParent<InteractableObject>();
             if (interactive == null) continue;
-            _log.LogDebug(TraceLine.Format("DD_COLLAPSE_PROTECTED", ("wall", wall.Id), ("object", interactive.name)));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_COLLAPSE_PROTECTED", ("wall", wall.Id), ("object", interactive.name)));
             return true;
         }
         return false;

@@ -83,7 +83,7 @@ internal sealed partial class WallSession
             _catalog = new SurfaceCatalog();
             _catalog.CaptureScene(Application.dataPath, _rules.Vehicles);
             files.AddRange(_catalog.Files);
-            _log.LogInfo(TraceLine.Format("DD_DISCOVERY_CAPTURE", ("location", _location), ("colliders", _catalog.ColliderCount),
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_DISCOVERY_CAPTURE", ("location", _location), ("colliders", _catalog.ColliderCount),
                 ("files", _catalog.Files.Count), ("ms", _catalog.CaptureMs)));
         }
         catch (Exception exception)
@@ -110,7 +110,7 @@ internal sealed partial class WallSession
                 work.Post(() =>
                 {
                     _loader.Library = library;
-                    _log.LogInfo(TraceLine.Format("DD_GAME_FILES", ("files", library.Files.Count), ("meshes", library.MeshCount), ("ms", indexMs)));
+                    DetailLog.Source?.LogInfo(TraceLine.Format("DD_GAME_FILES", ("files", library.Files.Count), ("meshes", library.MeshCount), ("ms", indexMs)));
                 });
             }
             catch (Exception exception)
@@ -199,7 +199,7 @@ internal sealed partial class WallSession
         var links = 0;
         foreach (var element in graph.Elements) links += element.Dependents.Count;
         _collapse = new CollapseDirector(_log, graph, walls);
-        _log.LogInfo(TraceLine.Format("DD_STRUCTURE", ("elements", elements.Count), ("destructible", mapped), ("anchors", anchors), ("links", links), ("ms", graphMs)));
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_STRUCTURE", ("elements", elements.Count), ("destructible", mapped), ("anchors", anchors), ("links", links), ("ms", graphMs)));
     }
 
     private void Collapse(LiveWall wall)
@@ -218,7 +218,7 @@ internal sealed partial class WallSession
         wall.LastBlast = UnityMeshes.Vector(wall.Frame.World(centre, wall.Definition.Thickness / 2));
         wall.LastStrength = 0.6;
         wall.State.ApplyOutline(core, impact);
-        _log.LogDebug(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
         HitchNotes.Note("collapse:" + wall.Id);
         _work.Wake = true;
     }
@@ -335,7 +335,7 @@ internal sealed partial class WallSession
                 _log.LogError(TraceLine.Format("DD_PROPS_FAILED", ("wall", wall.Id), ("stage", "scan"), ("error", exception.Message)));
             }
         }
-        _log.LogDebug(TraceLine.Format("DD_WALL_READY", ("wall", wall.Id), ("meshes", wall.Slots.Count), ("loaded", loaded),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_READY", ("wall", wall.Id), ("meshes", wall.Slots.Count), ("loaded", loaded),
             ("renderers", wall.Renderers.Count), ("ms", ms)));
         if (_breach != null)
         {
@@ -363,7 +363,7 @@ internal sealed partial class WallSession
 
     private void SceneReady()
     {
-        _log.LogInfo(TraceLine.Format("DD_SCENE_INDEX", ("items", _scene!.Count), ("ms", _scene.BuildMs), ("frame", Time.frameCount)));
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_SCENE_INDEX", ("items", _scene!.Count), ("ms", _scene.BuildMs), ("frame", Time.frameCount)));
         _effects!.SceneIndexed();
     }
 

@@ -1,6 +1,6 @@
 # Dynamic Destruction
 
-Dynamic Destruction 1.0.0 lets explosions, breaching charges, a sledgehammer and a blowtorch cut real openings into interior walls, floors, fences and doors on every map. You can see, shoot and walk through the openings. Prapor sells the new tools at loyalty level 1.
+Dynamic Destruction lets explosions, breaching charges, a sledgehammer and a blowtorch cut real openings into interior walls, floors, fences and doors on every map. You can see, shoot and walk through the openings. Prapor sells the new tools at loyalty level 1.
 
 ![A wall opened by a grenade launcher on Factory](https://raw.githubusercontent.com/itsRipper/DynamicDestruction/main/media/HoleFactory.png)
 
@@ -46,7 +46,7 @@ Grenades, grenade launchers and rockets open walls too. Charges explode after a 
 
 ## Installation
 
-Close the game and server, then extract `DynamicDestruction-1.0.0.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
+Close the game and server, then extract `DynamicDestruction-1.0.1.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
 
 ## Configuration
 
@@ -61,6 +61,7 @@ Use the BepInEx configuration manager (F12) or edit `BepInEx/config/itsripper.dy
 | Effects: DestructionSounds, DestructionVolume | true, 1 | Destruction sounds and their volume. |
 | Effects: OpeningDetail | true | Rebar and broken edges in openings. |
 | Debris: Enabled, MaxPieces | true, 160 | Falling debris and its limit. |
+| Diagnostics: DetailedLogging | false | Log every wall change, cut and effect, for troubleshooting. |
 
 ## Uninstallation
 

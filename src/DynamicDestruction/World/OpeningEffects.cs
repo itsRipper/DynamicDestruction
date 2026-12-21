@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure;
 using DynamicDestruction.Pure.Debris;
@@ -131,7 +132,7 @@ internal sealed class OpeningEffects
             var backward = Physics.Linecast(far, near, out var hitBackward, mask, QueryTriggerInteraction.Ignore);
             result.Append(name).Append(':').Append(forward ? hitForward.collider.name : "open").Append('/').Append(backward ? hitBackward.collider.name : "open").Append(' ');
         }
-        _log.LogDebug(TraceLine.Format("DD_SURGERY_CHECK", ("wall", wall.Id), ("u", centre.U), ("v", centre.V), ("result", result.ToString().Trim())));
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_SURGERY_CHECK", ("wall", wall.Id), ("u", centre.U), ("v", centre.V), ("result", result.ToString().Trim())));
     }
 
     // Torch kerfs throw nothing of their own.
@@ -204,7 +205,7 @@ internal sealed class OpeningEffects
                 removed.AddRange(released);
                 _rubble.Drop(wall, removed, UnityMeshes.Vector(blast), wall.Collapsed);
             }
-            _log.LogDebug(TraceLine.Format("DD_DEBRIS", ("wall", wall.Id), ("revision", revision), ("slabs", slabs.Count), ("blown", outlines.Count),
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_DEBRIS", ("wall", wall.Id), ("revision", revision), ("slabs", slabs.Count), ("blown", outlines.Count),
                 ("loose", released.Count), ("slabMs", slabMs), ("pieces", pieces.Count), ("material", profile.Material),
                 ("look", wall.DebrisMaterial != null ? wall.DebrisMaterial.name : "none"), ("skin", skin != null), ("pool", _debris.Stats())));
         }

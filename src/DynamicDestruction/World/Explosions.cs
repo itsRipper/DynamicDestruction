@@ -1,5 +1,6 @@
 using System;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Walls;
 using EFT;
@@ -48,7 +49,7 @@ internal static class Explosions
     private static void OnSharedExplosion(Vector3 position, float maxExplosionDistance)
     {
         Raise(position, ImpactSource.Explosion, maxExplosionDistance);
-        _log!.LogDebug(TraceLine.Format("DD_EXPLOSION",
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_EXPLOSION",
             ("pos", Format(position)), ("maxDist", maxExplosionDistance), ("frame", Time.frameCount)));
     }
 
@@ -61,7 +62,7 @@ internal static class Explosions
             point += shot.HitNormal.normalized * 0.06f;
         if (_subscribed && point.sqrMagnitude < float.PositiveInfinity) Raise(point, ImpactSource.Rocket, 0f);
         var collider = shot?.HittedBallisticCollider;
-        _log!.LogDebug(TraceLine.Format("DD_ROCKET_EXPLOSION",
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_ROCKET_EXPLOSION",
             ("pos", Format(point)), ("hit", shot == null ? "none" : Format(shot.HitPoint)),
             ("normal", shot == null ? "none" : Format(shot.HitNormal)),
             ("collider", collider == null ? "none" : collider.name),
@@ -87,7 +88,7 @@ internal static class Explosions
             if (raid.IsHideout) return;
             Subscribe();
             raid.OnEnd(Unsubscribe);
-            _log!.LogInfo(TraceLine.Format("DD_RAID", ("location", raid.World.LocationId)));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_RAID", ("location", raid.World.LocationId)));
         }
     }
 }

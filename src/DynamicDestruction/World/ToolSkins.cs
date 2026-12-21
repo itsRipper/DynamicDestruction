@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using EFT;
 using EFT.AssetsManager;
@@ -63,7 +64,7 @@ internal static class ToolSkins
         {
             skin = torch ? _torch ??= new ToolSkin(Path.Combine(_directory, file), meshPrefix)
                 : _sledge ??= new ToolSkin(Path.Combine(_directory, file), meshPrefix);
-            _log.LogDebug(TraceLine.Format("DD_TOOL_SKIN", ("file", file), ("renderers", skin.Apply(root))));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_TOOL_SKIN", ("file", file), ("renderers", skin.Apply(root))));
         }
         catch (Exception error)
         {

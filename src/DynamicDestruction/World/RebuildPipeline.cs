@@ -120,7 +120,7 @@ internal sealed class RebuildPipeline
             wall.AppliedRevision = snapshot.Revision;
             wall.PublishedPlan = null;
             wall.ShownOpenings = snapshot.Openings;
-            _log.LogDebug(TraceLine.Format("DD_REBUILD", ("wall", wall.Id), ("revision", wall.AppliedRevision), ("state", "restored"),
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_REBUILD", ("wall", wall.Id), ("revision", wall.AppliedRevision), ("state", "restored"),
                 ("assignMs", assignMs), ("ms", timer.Elapsed.TotalMilliseconds), ("frame", Time.frameCount)));
         }
     }
@@ -193,7 +193,7 @@ internal sealed class RebuildPipeline
                 (snapshot.Tracing && events[events.Count - 1].Source.Cutting() || snapshot.Explosive && events[events.Count - 1].Source.Blast());
             if (RebuildPolicy.Publishable(wall.Status == WallStatus.Ready, snapshot.Revision, wall.State.Revision,
                     snapshot.Epoch, wall.State.ResetEpoch, continued)) continue;
-            _log.LogDebug(TraceLine.Format("DD_REBUILD", ("wall", wall.Id), ("state", "dropped"), ("reason", "superseded")));
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_REBUILD", ("wall", wall.Id), ("state", "dropped"), ("reason", "superseded")));
             return false;
         }
         return true;
@@ -293,7 +293,7 @@ internal sealed class RebuildPipeline
                 triangles += output.Cut.Mesh.TriangleCount;
                 rims += output.RimTriangles;
                 if (changed <= 24)
-                    _log.LogDebug(TraceLine.Format("DD_REBUILD_PART", ("mesh", slot.Original.name), ("role", slot.Role), ("users", slot.Filters.Count + slot.Colliders.Count),
+                    DetailLog.Source?.LogInfo(TraceLine.Format("DD_REBUILD_PART", ("mesh", slot.Original.name), ("role", slot.Role), ("users", slot.Filters.Count + slot.Colliders.Count),
                         ("walls", slot.Walls.Count), ("stats", output.Cut.Stats.ToString()), ("rims", output.RimTriangles), ("cutMs", output.Milliseconds)));
             }
             assign.Stop();
@@ -326,7 +326,7 @@ internal sealed class RebuildPipeline
                 wall.ShownOpenings = holes;
             if (!revised) continue;
             _structureChanged();
-            _log.LogDebug(TraceLine.Format("DD_REBUILD", ("wall", wall.Id), ("revision", revision), ("holes", holes.Count), ("openArea", wall.State.OpenArea),
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_REBUILD", ("wall", wall.Id), ("revision", revision), ("holes", holes.Count), ("openArea", wall.State.OpenArea),
                 ("groupWalls", group.Walls.Count), ("parts", changed), ("tris", triangles), ("rimTris", rims), ("workerMs", bake.WorkerMs),
                 ("impactToSwapMs", snapshot.BlastAt <= 0 ? -1 : (Time.realtimeSinceStartupAsDouble - snapshot.BlastAt) * 1000),
                 ("bakeWaitMs", bake.Wait.Elapsed.TotalMilliseconds), ("buildMs", bake.UploadMs + build.Elapsed.TotalMilliseconds), ("assignMs", assign.Elapsed.TotalMilliseconds), ("frame", Time.frameCount)));

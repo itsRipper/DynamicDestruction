@@ -4,6 +4,7 @@ using BepInEx.Logging;
 using Comfort.Common;
 using Diz.DependencyManager;
 using Diz.Resources;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using EFT;
 using UnityEngine;
@@ -327,7 +328,7 @@ internal static class HammerSlam
             if (!handled) Thud?.Invoke(hit.point);
         }
         var frame = _weapon!.parent;
-        _log?.LogDebug(TraceLine.Format("DD_SLAM", ("surface", surface), ("breakable", handled),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_SLAM", ("surface", surface), ("breakable", handled),
             ("headFromEye", frame.InverseTransformPoint(_head!.position) - Eye),
             ("rightFromEye", frame.InverseTransformPoint(_right[0]!.position) - Eye),
             ("leftFromEye", frame.InverseTransformPoint(_left[0]!.position) - Eye)));

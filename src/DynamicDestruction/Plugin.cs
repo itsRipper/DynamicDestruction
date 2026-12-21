@@ -11,7 +11,7 @@ public sealed class Plugin : ModPlugin
 {
     public const string Guid = "itsripper.dynamicdestruction";
     public const string DisplayName = "Dynamic Destruction";
-    public const string Version = "1.0.0";
+    public const string Version = "1.0.1";
 
     private WallRuntime? _walls;
 
@@ -28,6 +28,7 @@ public sealed class Plugin : ModPlugin
             Logger.LogInfo(TraceLine.Format("DD_DISABLED", ("reason", "config")));
             return;
         }
+        DetailLog.Source = settings.DetailedLogging.Value ? Logger : null;
         Explosions.Install(Patches, Logger);
         HammerHits.Install(Patches);
         HammerSlam.Install(Patches, Logger);

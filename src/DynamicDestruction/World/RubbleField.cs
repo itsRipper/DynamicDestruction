@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
@@ -75,7 +76,7 @@ internal sealed class RubbleField
         var pieces = Mathf.Clamp((int)(volume / 0.02), 2, collapse ? 24 : 12);
         var piles = Mathf.Clamp((int)(area / 0.7), area > 0.25 ? 1 : 0, collapse ? 6 : 3);
         var dust = Mathf.Clamp(removed.Count / 3, 1, 3);
-        _log.LogDebug(TraceLine.Format("DD_RUBBLE_DROP", ("wall", wall.Id), ("material", material), ("floor", floor), ("area", area),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_RUBBLE_DROP", ("wall", wall.Id), ("material", material), ("floor", floor), ("area", area),
             ("pieces", pieces), ("piles", piles), ("dust", dust), ("collapse", collapse)));
         for (var n = 0; n < pieces + piles + dust; n++)
         {
@@ -123,7 +124,7 @@ internal sealed class RubbleField
             if (Place(item.Material, item.Kind, item.Point, item.Size, item.Seed)) placed++;
         }
         if (_pending.Count > 0) return;
-        _log.LogDebug(TraceLine.Format("DD_RUBBLE", ("placed", _placed), ("noTemplate", _noTemplate), ("noGround", _noGround), ("noCopy", _noCopy),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_RUBBLE", ("placed", _placed), ("noTemplate", _noTemplate), ("noGround", _noGround), ("noCopy", _noCopy),
             ("live", _spawned.Count)));
         _placed = _noTemplate = _noGround = _noCopy = _detailed = 0;
     }
@@ -209,7 +210,7 @@ internal sealed class RubbleField
     private void Detail(string reason, string material, Kind kind, Vector3 start, RaycastHit? hit)
     {
         if (_detailed++ >= 3) return;
-        _log.LogInfo(TraceLine.Format("DD_RUBBLE_FAIL", ("reason", reason), ("material", material), ("kind", kind), ("start", start),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_RUBBLE_FAIL", ("reason", reason), ("material", material), ("kind", kind), ("start", start),
             ("hit", hit?.collider != null ? hit.Value.collider.name + "@" + hit.Value.collider.gameObject.layer : "none"),
             ("normal", hit?.normal ?? Vector3.zero), ("distance", hit?.distance ?? -1f)));
     }
@@ -219,7 +220,7 @@ internal sealed class RubbleField
     {
         var renderer = copy.GetComponentInChildren<MeshRenderer>();
         var camera = Camera.main;
-        _log.LogDebug(TraceLine.Format("DD_RUBBLE_PLACED", ("template", template.name), ("at", copy.transform.position), ("scale", copy.transform.localScale.x),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_RUBBLE_PLACED", ("template", template.name), ("at", copy.transform.position), ("scale", copy.transform.localScale.x),
             ("ground", hit.collider.name), ("layer", copy.layer), ("bounds", renderer != null ? renderer.bounds.size : Vector3.zero),
             ("enabled", renderer != null && renderer.enabled), ("material", renderer != null && renderer.sharedMaterial != null ? renderer.sharedMaterial.name : "none"),
             ("cameraSees", camera != null && (camera.cullingMask & (1 << copy.layer)) != 0),
@@ -302,6 +303,6 @@ internal sealed class RubbleField
     {
         var summary = new System.Text.StringBuilder();
         foreach (var pair in _library) summary.Append(pair.Key.Item1).Append('/').Append(pair.Key.Item2).Append('=').Append(pair.Value.Count).Append(' ');
-        _log.LogInfo(TraceLine.Format("DD_RUBBLE_LIBRARY", ("sets", summary.ToString().Trim())));
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_RUBBLE_LIBRARY", ("sets", summary.ToString().Trim())));
     }
 }

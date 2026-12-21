@@ -59,6 +59,8 @@ public sealed class Settings
         DebrisLifetime = config.Bind("Debris", "LifetimeSeconds", 14f,
             new BepInEx.Configuration.ConfigDescription("How long a chunk may fly or tumble before it fades; chunks at rest stay until MaxPieces recycles them. Read at raid start.",
                 new BepInEx.Configuration.AcceptableValueRange<float>(2f, 120f)));
+        DetailedLogging = config.Bind("Diagnostics", "DetailedLogging", false,
+            "Log every wall change, cut and effect (DD_ lines). For troubleshooting only; off keeps the log to startup, raid summary, warnings and errors. Read at game start.");
         FrameTimeSampling = config.Bind("Diagnostics", "FrameTimeSampling", false,
             "Log DD_FRAME_TIME summaries (mean, p99, max frame time) while in a raid.");
         FrameTimeWindowSeconds = config.Bind("Diagnostics", "FrameTimeWindowSeconds", 10f,
@@ -87,6 +89,7 @@ public sealed class Settings
     public ConfigEntry<bool> BreachVisibility { get; }
     public ConfigEntry<bool> BreachVisibilityBake { get; }
     public ConfigEntry<bool> HideAttachedProps { get; }
+    public ConfigEntry<bool> DetailedLogging { get; }
     public ConfigEntry<bool> FrameTimeSampling { get; }
     public ConfigEntry<float> FrameTimeWindowSeconds { get; }
     public ConfigEntry<bool> DevMode { get; }

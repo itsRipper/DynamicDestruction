@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Debris;
 using DynamicDestruction.Pure.Geometry;
@@ -120,7 +121,7 @@ internal sealed class BreachEffects
         try
         {
             if (TryEmit(point, normal, wall.Definition.Material, kind) && kind != BreachEffectKind.Torch)
-                _log.LogDebug(TraceLine.Format("DD_EFFECT", ("wall", wall.Id), ("queued", kind), ("material", wall.Definition.Material)));
+                DetailLog.Source?.LogInfo(TraceLine.Format("DD_EFFECT", ("wall", wall.Id), ("queued", kind), ("material", wall.Definition.Material)));
         }
         catch (Exception error) { Disable(error); }
     }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using BepInEx.Logging;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Debris;
 using DynamicDestruction.Pure.Geometry;
@@ -59,7 +60,7 @@ internal sealed class BreakDetail
         BuildBars(entry.Rebar, bars, origin);
         var rebarTriangles = _triangles.Count / 3;
         BuildLumps(entry.Edges, lumps, origin);
-        _log.LogDebug(TraceLine.Format("DD_BREAK_DETAIL", ("wall", wall.Id), ("bars", bars.Count), ("lumps", lumps.Count),
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREAK_DETAIL", ("wall", wall.Id), ("bars", bars.Count), ("lumps", lumps.Count),
             ("tris", rebarTriangles + _triangles.Count / 3), ("ms", timer.Elapsed.TotalMilliseconds)));
     }
 

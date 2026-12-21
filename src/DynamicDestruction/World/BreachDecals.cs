@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using BepInEx.Logging;
 using DeferredDecals;
+using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Geometry;
 using UnityEngine;
@@ -56,7 +57,7 @@ internal sealed class BreachDecals
                 }
                 if (dirty) batch.UpdateInnerMesh();
             }
-            if (removed > 0) _log.LogDebug(TraceLine.Format("DD_DECALS", ("wall", wall.Id), ("removed", removed)));
+            if (removed > 0) DetailLog.Source?.LogInfo(TraceLine.Format("DD_DECALS", ("wall", wall.Id), ("removed", removed)));
         }
         catch (Exception error) { _log.LogError(TraceLine.Format("DD_DECALS_FAILED", ("error", error))); }
     }
