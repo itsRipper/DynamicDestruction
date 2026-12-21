@@ -13,6 +13,8 @@ Dynamic Destruction 1.0.0 lets explosions, breaching charges, a sledgehammer and
 | TP-200 TNT brick | 35,000 RUB | TNT key while facing a wall, or "Place TNT" in a closed door's menu. |
 | C4 breaching pack | 65,000 RUB | C4 key while facing a wall, or "Place C4" in a closed door's menu. Opens a wider breach. |
 
+![C4 breaching pack](https://raw.githubusercontent.com/itsRipper/DynamicDestruction/main/media/C4.png)
+
 Grenades, grenade launchers and rockets open walls too. Charges explode after a short fuse, can be used once per raid and stay in your inventory.
 
 ## Features
@@ -37,7 +39,6 @@ Grenades, grenade launchers and rockets open walls too. Charges explode after a 
 - Bots do not walk through openings.
 - Enlarging the same opening again and again leaves extra broken edges and rebar.
 - Loot on a collapsing floor stays where it was. Structural collapse is experimental and off by default.
-- Streets of Tarkov can stutter briefly when the first wall opens.
 
 ## Requirements
 
