@@ -15,7 +15,7 @@ Dynamic Destruction lets explosions, breaching charges, a sledgehammer and a blo
 
 ![C4 breaching pack](https://raw.githubusercontent.com/itsRipper/DynamicDestruction/main/media/C4.png)
 
-Grenades, grenade launchers and rockets open walls too. Charges explode after a short fuse, can be used once per raid and stay in your inventory.
+Grenades, grenade launchers and rockets open walls too. Charges explode after a short fuse and are used up when placed.
 
 ## Features
 
@@ -24,6 +24,10 @@ Grenades, grenade launchers and rockets open walls too. Charges explode after a 
 - Charges blow doors out of their frames.
 - Destruction sounds for breaking walls, landing debris, charges and the blowtorch.
 - Exterior walls, roofs, vehicles and furniture stay intact.
+
+## Fika co-op
+
+Dynamic Destruction works in Fika 2.4 co-op raids. The host's game decides what breaks, and every player sees the same openings. Every player needs Dynamic Destruction, in the same version.
 
 ## Screenshots
 
@@ -35,18 +39,22 @@ Grenades, grenade launchers and rockets open walls too. Charges explode after a 
 
 ## Known limitations
 
-- Single-player only. Fika is not supported.
+- In co-op, other players do not see your sledgehammer and blowtorch animations or a placed charge before it explodes. They see the opening and its effects.
+- In co-op, falling debris and doors blown out of their frames are simulated separately for each player.
+- In co-op, sledgehammer and blowtorch hits on some props can be lost when the host is far away.
 - Bots do not walk through openings.
+- Large rubble and garbage piles of the map can stay floating over a hole in the floor.
 - Enlarging the same opening again and again leaves extra broken edges and rebar.
 - Loot on a collapsing floor stays where it was. Structural collapse is experimental and off by default.
 
 ## Requirements
 
-- SPT 4.1.6 (Escape from Tarkov 0.16.9.40743).
+- SPT 4.1.6 (Escape from Tarkov 0.16.9.40743). Versions 1.x of this mod are for SPT 4.1.
+- For co-op: Fika 2.4.
 
 ## Installation
 
-Close the game and server, then extract `DynamicDestruction-1.0.1.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
+Close the game and server, then extract `DynamicDestruction-1.1.0-SPT4.1.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
 
 ## Configuration
 

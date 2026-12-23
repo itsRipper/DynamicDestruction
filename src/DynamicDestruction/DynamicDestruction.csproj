@@ -9,7 +9,7 @@
     <TargetFramework>net472</TargetFramework>
     <AssemblyName>DynamicDestruction</AssemblyName>
     <RootNamespace>DynamicDestruction</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))=/_/</PathMap>
@@ -36,6 +36,7 @@
       <Private>false</Private>
     </Reference>
     <Reference Include="BepInEx"><HintPath>$(SptRoot)\BepInEx\core\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <InternalsVisibleTo Include="DynamicDestruction.Fika.Tests" />
     <Reference Include="0Harmony"><HintPath>$(SptRoot)\BepInEx\core\0Harmony.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 </Project>

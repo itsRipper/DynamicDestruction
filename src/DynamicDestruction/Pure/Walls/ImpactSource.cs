@@ -28,6 +28,12 @@ public static class ImpactSources
     // Opens a patch at the point of contact instead of spreading damage.
     public static bool Contact(this ImpactSource source) => source is ImpactSource.Hammer or ImpactSource.Aimed || source.Cutting() || source.Placed();
 
+    // What a player's breaching tool can cause: all a co-op client may ask the host for.
+    public static bool Tool(this ImpactSource source) => source == ImpactSource.Hammer || source.Cutting() || source.Placed();
+
+    // Per blow or cut; a charge's strength also depends on the host's settings.
+    public static double ToolStrength(this ImpactSource source) => source == ImpactSource.Hammer ? 0.085 : source.Cutting() ? 0.075 : 0;
+
     // The event log tokens; they are shared with co-op clients, so they never change.
     public static string Token(this ImpactSource source) => source switch
     {

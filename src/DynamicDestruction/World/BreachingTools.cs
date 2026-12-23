@@ -3,6 +3,7 @@ using BepInEx.Logging;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Pure.Debris;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Network;
 using DynamicDestruction.Pure.Walls;
 using EFT;
 using EFT.InputSystem;
@@ -56,6 +57,7 @@ internal sealed class BreachingTools
     // The menu opens farther away than an arm's reach, and the look ray can catch the frame, a handle or
     // a neighbour first: a charge chosen from a door's menu goes on that door's leaf.
     private const float DoorReach = 2.2f;
+    private const float WaitSeconds = 2f;
     private LiveWall? _stroke;
     private Vector3 _tip;
     private bool _trigger;
@@ -141,7 +143,7 @@ internal sealed class BreachingTools
         _settings = settings;
         _log = log;
         _effects = effects;
-        _inventory = new ToolInventory(player);
+        _inventory = new ToolInventory(player, log);
         _hands = new ToolHands(player);
         _prompt = new BreachPrompt(_inventory, (pack, door) =>
         {
@@ -159,15 +161,32 @@ internal sealed class BreachingTools
             var wall = _walls.Contact(position, normal, collider, allowDoor: true);
             if (wall == null) return false;
             // Every blow shows and sounds, also where the material holds (concrete, brick, metal).
-            _effects.Emit(wall, position, normal, BreachEffectKind.Opening);
-            _audio?.Blow(DebrisProfile.For(wall.Definition.Debris).Material, position);
-            Strike(wall, position, ImpactSource.Hammer, 0.085);
+            Cue(wall, BreachCue.Blow, position, normal);
+            _walls.Strike(wall, position, normal, ImpactSource.Hammer, BreachCue.Blow);
             return true;
         }
         catch (Exception error)
         {
             Fail(error);
             return false;
+        }
+    }
+
+    // Also for another co-op player's tool, whose hit reaches this machine as the host's wall event.
+    public void Cue(LiveWall wall, BreachCue cue, Vector3 position, Vector3 normal)
+    {
+        switch (cue)
+        {
+            case BreachCue.Blow:
+                _effects.Emit(wall, position, normal, BreachEffectKind.Opening);
+                _audio?.Blow(DebrisProfile.For(wall.Definition.Debris).Material, position);
+                break;
+            case BreachCue.Torch:
+                _effects.Emit(wall, position, normal, BreachEffectKind.Torch);
+                break;
+            case BreachCue.Charge:
+                _effects.Emit(wall, position, normal, BreachEffectKind.Charge);
+                break;
         }
     }
 
@@ -183,21 +202,24 @@ internal sealed class BreachingTools
             if (_placed != null)
             {
                 _cues.Tick();
-                if (Time.time < _deadline) return;
+                var step = ChargeFuse.Step(Time.time, _deadline, _inventory.Removal);
+                if (step == FuseStep.Burn) return;
                 var panel = _placed;
                 _placed = null;
                 _cues.Stop();
                 _hands.Release();
+                if (step == FuseStep.Defuse) return;
                 if (panel.DoorAnchor != null)
                 {
                     // A charge on a door leaf rides along when the door swings during the fuse.
                     _position = panel.DoorAnchor.TransformPoint(_position);
                     _normal = panel.DoorAnchor.TransformDirection(_normal);
                 }
-                if (panel.Status == WallStatus.Ready && !panel.Collapsed)
+                // Preparing: the host's outline arrived during the fuse (Reshape).
+                if (panel.Status is WallStatus.Ready or WallStatus.Preparing && !panel.Collapsed)
                 {
-                    _effects.Emit(panel, _position, _normal, BreachEffectKind.Charge);
-                    _walls.Detonate(panel, _position, _pack);
+                    Cue(panel, BreachCue.Charge, _position, _normal);
+                    _walls.Detonate(panel, _position, _normal, _pack);
                 }
                 return;
             }
@@ -270,14 +292,21 @@ internal sealed class BreachingTools
                 Cancel();
                 return;
             }
-            if (wall.Status != WallStatus.Ready)
+            var placement = !charge || _pending != null ? PlacementState.Granted :
+                wall.Status == WallStatus.Ready ? _walls.Placement(wall, hit.point, hit.normal, _pack) : PlacementState.Waiting;
+            if (placement == PlacementState.Refused)
+            {
+                Cancel();
+                return;
+            }
+            if (wall.Status != WallStatus.Ready || placement == PlacementState.Waiting)
             {
                 _walls.Prioritize(wall);
                 if (charge && _waiting == null && _pending == null)
                 {
                     _waiting = wall;
                     _waitPoint = hit.point;
-                    _waitUntil = Time.time + 2f;
+                    _waitUntil = Time.time + WaitSeconds;
                 }
                 return;
             }
@@ -330,7 +359,7 @@ internal sealed class BreachingTools
                 _nextEffect = Time.time + 0.15f;
             }
             _flame.Bite();
-            Strike(wall, hit.point, wall == _stroke ? ImpactSource.Trace : ImpactSource.Torch, 0.075);
+            _walls.Strike(wall, hit.point, hit.normal, wall == _stroke ? ImpactSource.Trace : ImpactSource.Torch, BreachCue.Torch);
             _stroke = wall;
             _tip = hit.point;
         }
@@ -351,13 +380,6 @@ internal sealed class BreachingTools
         }
         var torch = _inventory.TorchItem();
         if (torch != null) _player.TryProceed(torch, _ => { }, true);
-    }
-
-    private void Strike(LiveWall wall, Vector3 position, ImpactSource source, double strength)
-    {
-        var point = wall.Frame.Project(UnityMeshes.Vec(wall.OriginalPoint(position)));
-        var impact = new WallImpact(point, 0, wall.NextImpact, source, strength);
-        _walls.ApplyImpact(wall, impact, position);
     }
 
     private bool DoorTarget(EFT.Interactive.Door door, Vector3 eye, out RaycastHit hit)
@@ -392,6 +414,7 @@ internal sealed class BreachingTools
         _waiting = null;
         _pending = null;
         _brick = null;
+        _walls.ForgetPlacement();
         Stow();
         _cues.Stop();
         _hands.Release();

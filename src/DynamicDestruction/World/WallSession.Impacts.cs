@@ -4,6 +4,7 @@ using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Pure.Discovery;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Network;
 using DynamicDestruction.Pure.Walls;
 using UnityEngine;
 
@@ -24,6 +25,8 @@ internal sealed partial class WallSession
             * _settings.ExplosionStrength.Value;
         try { _effects?.Impulse(position, strength); }
         catch (Exception exception) { _log.LogError(TraceLine.Format("DD_DEBRIS_FAILED", ("stage", "impulse"), ("error", exception.Message))); }
+        // A co-op client sees the same explosion, but only the host decides what it breaks.
+        if (_role == NetRole.Client) return;
         try { ImpactAt(position, source, strength); }
         catch (Exception exception) { _log.LogError(TraceLine.Format("DD_IMPACT_FAILED", ("error", exception.Message))); }
     }
@@ -55,7 +58,7 @@ internal sealed partial class WallSession
         _index.Query(world, 0.18, _query);
         LiveWall? best = null;
         LiveWall? loading = null;
-        var nearest = 0.15;
+        var nearest = LiveWall.ContactDepth;
         foreach (var id in _query)
         {
             var wall = _walls[id];
@@ -64,7 +67,10 @@ internal sealed partial class WallSession
             var depth = wall.Frame.Depth(world);
             var distance = Math.Min(Math.Abs(depth), Math.Abs(depth - wall.Definition.Thickness));
             var point = wall.Frame.Project(world);
-            if (distance > nearest || !wall.State.Core.Contains(point) || wall.State.IsOpenAt(point)) continue;
+            if (distance > LiveWall.ContactDepth || !wall.State.Core.Contains(point)) continue;
+            // A patch started here would be anchored in a hole, where no co-op client can find its surface.
+            if (wall.OpenSoon(point) && wall.Owns(collider)) return null;
+            if (distance > nearest || wall.State.IsOpenAt(point)) continue;
             if (wall.Status == WallStatus.Failed)
             {
                 if (wall.Protected || wall.ContactSlot != null && point.U * point.U + point.V * point.V < 0.01) return null;
@@ -90,14 +96,16 @@ internal sealed partial class WallSession
 
     internal void Prioritize(LiveWall wall) => _loader.Prioritize(wall);
 
-    internal bool ApplyImpact(LiveWall wall, WallImpact impact, Vector3 position, double at = 0)
+    // A remote impact was already checked by the host, whose ground may differ for a moment while a rebuild is pending.
+    internal bool ApplyImpact(LiveWall wall, WallImpact impact, Vector3 position, double at = 0, bool remote = false,
+        Vector3 normal = default, BreachCue cue = BreachCue.None, int origin = 0)
     {
         var point = impact.Point;
         var distance = impact.PlaneDistance;
         var strength = impact.Strength;
         var source = impact.Source;
         if (at == 0) at = Time.realtimeSinceStartupAsDouble;
-        if ((source.Blast() || source == ImpactSource.Aimed) && !SupportedOpening(wall, point, source))
+        if (!remote && (source.Blast() || source == ImpactSource.Aimed) && !SupportedOpening(wall, point, source))
         {
             DetailLog.Source?.LogInfo(TraceLine.Format("DD_BOUNDARY", ("wall", wall.Id), ("source", source), ("reason", "no-ground")));
             return false;
@@ -111,6 +119,7 @@ internal sealed partial class WallSession
             wall.LastBlast = position;
             wall.LastStrength = strength;
             DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
+            if (_role == NetRole.Host) Publish(wall, impact, position, normal, cue, origin);
             return true;
         }
         var changed = wall.State.Apply(impact);
@@ -145,6 +154,8 @@ internal sealed partial class WallSession
                 ("revision", wall.State.Revision), ("holes", wall.State.Holes.Count), ("openArea", wall.State.OpenArea)));
         if (recorded) DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
         if (changed) _work.Wake = true;
+        // Also misses and resisted hits: they weaken the wall and use up a sequence number.
+        if (_role == NetRole.Host) Publish(wall, impact, position, normal, cue, origin);
         return recorded;
     }
 
@@ -160,12 +171,19 @@ internal sealed partial class WallSession
 
     internal void PreviewCharge(LiveWall wall, Vector3 position, bool pack) => _rebuilds?.Preview(wall, PlacedImpact(wall, position, pack));
 
-    internal void Detonate(LiveWall wall, Vector3 position, bool pack)
+    internal void Detonate(LiveWall wall, Vector3 position, Vector3 normal, bool pack, int origin = 0)
     {
-        var preview = _rebuilds?.TakePreview();
+        if (_role == NetRole.Client)
+        {
+            // The host's name for the wall, from its answer when the charge went on.
+            Request(pack ? ImpactSource.Pack : ImpactSource.Charge, position, normal, _question.WallId);
+            return;
+        }
+        // The preview is of this machine's own placed charge, never of a client's.
+        var preview = origin == 0 ? _rebuilds?.TakePreview() : null;
         var impact = PlacedImpact(wall, position, pack);
         var before = wall.State.Revision;
-        if (!ApplyImpact(wall, impact, position) || wall.State.Revision == before) return;
+        if (!ApplyImpact(wall, impact, position, normal: normal, cue: BreachCue.Charge, origin: origin) || wall.State.Revision == before) return;
         var prepared = _rebuilds != null && _rebuilds.Publish(preview, wall, impact.Sequence);
         DetailLog.Source?.LogInfo(TraceLine.Format("DD_DETONATE", ("wall", wall.Id), ("source", impact.Source),
             ("prepared", prepared), ("frame", Time.frameCount)));
@@ -188,8 +206,14 @@ internal sealed partial class WallSession
     private LiveWall? CreateContact(Vector3 point, Vector3 normal, Collider mesh, EFT.Interactive.Door? door = null)
     {
         if (_loader.Library == null || door == null && !_rules.StaticTarget(mesh) || normal.sqrMagnitude < 0.9f) return null;
+        return MeasureContact(point, normal, mesh, out var shape) ? BuildContact(point, normal, mesh, door, shape) : null;
+    }
+
+    private bool MeasureContact(Vector3 point, Vector3 normal, Collider mesh, out ContactShape shape)
+    {
+        shape = default;
         var horizontal = Mathf.Abs(normal.y) > 0.7f;
-        if (horizontal && !_settings.DiscoverFloors.Value) return null;
+        if (horizontal && !_settings.DiscoverFloors.Value) return false;
         normal.Normalize();
         // Look back at the same collider so an unrelated object cannot supply the back face.
         var back = new Ray(point - normal * 1.05f, normal);
@@ -204,26 +228,46 @@ internal sealed partial class WallSession
             if (projected < 1.05f) thickness = Mathf.Max(0.025f, projected);
             else unpaired = true;
         }
-        if (thickness > 1) return null;
+        if (thickness > 1) return false;
         if (horizontal && !unpaired) thickness = StackDepth(point, normal, thickness);
         var front = point + normal * 0.5f;
         var behind = point - normal * (thickness + 0.5f);
         if (horizontal ? !Supported(front.y < behind.y ? front : behind) : !Supported(front) || !Supported(behind))
-            return null;
-        var definition = ContactPatch.Create(_location, UnityMeshes.Vec(point), -UnityMeshes.Vec(normal), thickness);
-        var frame = definition.Frame();
+            return false;
+        var frame = ContactPatch.Create(_location, UnityMeshes.Vec(point), -UnityMeshes.Vec(normal), thickness).Frame();
         var u = UnityMeshes.Vector(frame.U);
         var v = UnityMeshes.Vector(frame.V);
         // 8 cm out, clear of corrugation ridges on the face itself.
         var start = point + normal * 0.08f;
-        ContactPatch.Bound(definition, Across(start, -u), Across(start, u), Across(start, -v), Across(start, v));
-        var wall = new LiveWall(definition) { Status = WallStatus.Dormant, Unpaired = unpaired };
+        shape = new ContactShape
+        {
+            Thickness = thickness, Unpaired = unpaired,
+            Left = Across(start, -u), Right = Across(start, u), Down = Across(start, -v), Up = Across(start, v),
+        };
+        return true;
+    }
+
+    private WallDefinition ContactDefinition(Vector3 point, Vector3 hitNormal, ContactShape shape)
+    {
+        var definition = ContactPatch.Create(_location, UnityMeshes.Vec(point), -UnityMeshes.Vec(hitNormal.normalized), shape.Thickness);
+        ContactPatch.Bound(definition, shape.Left, shape.Right, shape.Down, shape.Up);
+        return definition;
+    }
+
+    // hitNormal is the raw hit normal: the patch id is formatted from it, so peers must build from the same value.
+    private LiveWall? BuildContact(Vector3 point, Vector3 hitNormal, Collider mesh, EFT.Interactive.Door? door, ContactShape shape)
+    {
+        var wall = new LiveWall(ContactDefinition(point, hitNormal, shape))
+        {
+            Status = WallStatus.Dormant, Unpaired = shape.Unpaired, ContactPoint = point, ContactNormal = hitNormal, ContactShape = shape,
+        };
         if (door != null)
         {
             wall.DoorAnchor = mesh.transform;
             wall.InitialPose = mesh.transform.localToWorldMatrix;
         }
         _slots.AddCandidates(wall, Scene(), door);
+        _lastContactSlots = wall.Slots.Count;
         if (!_slots.TryGet(mesh, out var target) || !wall.Slots.Contains(target))
         {
             foreach (var slot in wall.Slots) slot.Walls.Remove(wall);

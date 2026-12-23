@@ -5,6 +5,7 @@ using System.Threading;
 using BepInEx.Logging;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Network;
 using DynamicDestruction.Pure.Assets;
 using DynamicDestruction.Pure.Structure;
 using DynamicDestruction.Pure.Walls;
@@ -28,10 +29,13 @@ internal sealed partial class WallSession
     private readonly MeshSlotRegistry _slots;
     private readonly WallLoader _loader;
     private readonly List<LiveWall> _walls = new();
+    private readonly Dictionary<string, LiveWall> _byId = new();
     private readonly WallIndex _index = new();
     private readonly List<int> _query = new();
     private readonly Func<SceneIndex> _sceneSource;
     private readonly Action<LiveWall> _collapseWall;
+    private readonly NetRole _role;
+    private bool _discoveryDone;
     private float _nextPrewarm;
     private float _lastCollapseSound = -10;
     private OpeningEffects? _effects;
@@ -42,8 +46,9 @@ internal sealed partial class WallSession
     private SurfaceCatalog? _catalog;
     private CollapseDirector? _collapse;
 
-    public WallSession(ManualLogSource log, Settings settings, string location)
+    public WallSession(ManualLogSource log, Settings settings, string location, NetRole role)
     {
+        _role = role;
         _log = log;
         _settings = settings;
         _location = location;
@@ -96,7 +101,8 @@ internal sealed partial class WallSession
         var catalog = _catalog;
         var location = _location;
         var floors = _settings.DiscoverFloors.Value;
-        var structural = _settings.StructuralCollapse.Value;
+        // A client never decides a collapse: the host's collapse events arrive like any other impact.
+        var structural = _settings.StructuralCollapse.Value && _role != NetRole.Client;
         var work = _work;
         var cancel = work.Cancellation;
         ThreadPool.QueueUserWorkItem(_ =>
@@ -115,10 +121,18 @@ internal sealed partial class WallSession
             }
             catch (Exception exception)
             {
-                work.Post(() => _log.LogError(TraceLine.Format("DD_WALL_FAILED", ("stage", "open-game-files"), ("error", exception.Message))));
+                work.Post(() =>
+                {
+                    _discoveryDone = true;
+                    _log.LogError(TraceLine.Format("DD_WALL_FAILED", ("stage", "open-game-files"), ("error", exception.Message)));
+                });
                 return;
             }
-            if (catalog == null) return;
+            if (catalog == null)
+            {
+                work.Post(() => _discoveryDone = true);
+                return;
+            }
             try
             {
                 var anchors = new List<WallDefinition>();
@@ -148,7 +162,11 @@ internal sealed partial class WallSession
             catch (OperationCanceledException) { }
             catch (Exception exception)
             {
-                work.Post(() => _log.LogError(TraceLine.Format("DD_DISCOVERY_FAILED", ("stage", "discover"), ("error", exception.ToString()))));
+                work.Post(() =>
+                {
+                    _discoveryDone = true;
+                    _log.LogError(TraceLine.Format("DD_DISCOVERY_FAILED", ("stage", "discover"), ("error", exception.ToString())));
+                });
             }
         });
     }
@@ -157,6 +175,7 @@ internal sealed partial class WallSession
     {
         wall.Ordinal = _walls.Count;
         _walls.Add(wall);
+        _byId[wall.Id] = wall;
         _index.Add(wall.Box.Min, wall.Box.Max);
     }
 
@@ -181,6 +200,7 @@ internal sealed partial class WallSession
             added++;
             if (Math.Abs(wall.Frame.Normal.Y) >= 0.7) floors++;
         }
+        _discoveryDone = true;
         _log.LogInfo(TraceLine.Format("DD_DISCOVERY", ("walls", added), ("floors", floors), ("slots", _slots.Count), ("resolveMs", timer.Elapsed.TotalMilliseconds), ("result", summary)));
     }
 
@@ -204,7 +224,7 @@ internal sealed partial class WallSession
 
     private void Collapse(LiveWall wall)
     {
-        if (WallMaterials.Fortified(wall.Definition)) return;
+        if (wall.Status != WallStatus.Preparing && WallMaterials.Fortified(wall.Definition)) return;
         var core = wall.Definition.CoreRegionPolygon();
         var centre = WallState.Centre(core);
         var impact = new WallImpact(centre, 0, wall.NextImpact++, ImpactSource.Collapse, 0.6);
@@ -217,8 +237,11 @@ internal sealed partial class WallSession
         }
         wall.LastBlast = UnityMeshes.Vector(wall.Frame.World(centre, wall.Definition.Thickness / 2));
         wall.LastStrength = 0.6;
-        wall.State.ApplyOutline(core, impact);
+        // A co-op client can get the collapse while the wall still loads, which replaces its state.
+        if (wall.Status == WallStatus.Preparing) wall.Pending.Add(impact);
+        else WallEventLog.Apply(wall.State, impact);
         DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
+        if (_role == NetRole.Host) Publish(wall, impact, wall.LastBlast.Value, Vector3.zero, BreachCue.None, 0);
         HitchNotes.Note("collapse:" + wall.Id);
         _work.Wake = true;
     }
@@ -235,6 +258,7 @@ internal sealed partial class WallSession
         _effects.Tick();
         _tools?.Tick();
         _effects.Breach.Tick();
+        if (_role != NetRole.Local) DrainNetwork();
         if (_scans.Count != 0 && _loader.Library != null)
         {
             var scan = _scans.Dequeue();
@@ -411,6 +435,7 @@ internal sealed partial class WallSession
         _work.End();
         _loader.Clear();
         Explosions.Exploded -= OnExplosion;
+        if (_role != NetRole.Local) LogNetwork();
         if (_tools != null)
         {
             HammerHits.Hit = HammerSlam.Hit = null;

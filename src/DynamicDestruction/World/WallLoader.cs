@@ -12,6 +12,26 @@ using DynamicDestruction.Pure.Walls;
 
 namespace DynamicDestruction.World;
 
+// The input of one preparation, taken on the main thread: the wall may be reshaped while a worker is on it.
+internal sealed class WallLoad
+{
+    public WallLoad(LiveWall wall)
+    {
+        Wall = wall;
+        Definition = wall.Definition;
+        Slots = wall.Slots.ToArray();
+        ContactSlot = wall.ContactSlot;
+        Unpaired = wall.Unpaired;
+    }
+
+    public LiveWall Wall { get; }
+    public WallDefinition Definition { get; }
+    public MeshSlot[] Slots { get; }
+    public MeshSlot? ContactSlot { get; }
+    public bool Unpaired { get; }
+    public bool Current => Wall.Load == this;
+}
+
 // Loads dormant walls one at a time on a worker: their meshes from the game files, checked against the live
 // fingerprints, then fitted to the panel. The result is applied on the main thread.
 internal sealed class WallLoader
@@ -21,7 +41,7 @@ internal sealed class WallLoader
     private readonly MeshSlotRegistry _slots;
     private readonly Func<SceneIndex> _scene;
     private readonly Action<LiveWall, int, double> _ready;
-    private readonly LinkedList<LiveWall> _queue = new();
+    private readonly LinkedList<WallLoad> _queue = new();
     private readonly object _lock = new();
     private bool _running;
 
@@ -56,17 +76,18 @@ internal sealed class WallLoader
             catch (Exception exception) { _log.LogError(TraceLine.Format("DD_WALL_FAILED", ("wall", wall.Id), ("stage", "candidates"), ("error", exception.Message))); }
         }
         wall.Status = WallStatus.Preparing;
-        lock (_lock) _queue.AddLast(wall);
+        var load = wall.Load = new WallLoad(wall);
+        lock (_lock) _queue.AddLast(load);
         Kick();
     }
 
     // A direct hit should not wait behind speculative nearby floors or blast scans.
     public void Prioritize(LiveWall wall)
     {
-        if (wall.Status != WallStatus.Preparing) return;
+        if (wall.Status != WallStatus.Preparing || wall.Load == null) return;
         lock (_lock)
         {
-            var node = _queue.Find(wall);
+            var node = _queue.Find(wall.Load);
             if (node == null || node == _queue.First) return;
             _queue.Remove(node);
             _queue.AddFirst(node);
@@ -93,7 +114,7 @@ internal sealed class WallLoader
         {
             while (true)
             {
-                LiveWall wall;
+                WallLoad load;
                 lock (_lock)
                 {
                     if (_queue.Count == 0 || cancel.IsCancellationRequested)
@@ -101,29 +122,31 @@ internal sealed class WallLoader
                         _running = false;
                         return;
                     }
-                    wall = _queue.First!.Value;
+                    load = _queue.First!.Value;
                     _queue.RemoveFirst();
                 }
-                try { PrepareOnWorker(library, wall); }
+                if (!load.Current) continue;
+                try { PrepareOnWorker(library, load); }
                 catch (Exception exception)
                 {
                     work.Post(() =>
                     {
-                        wall.Status = WallStatus.Failed;
-                        _log.LogError(TraceLine.Format("DD_WALL_FAILED", ("wall", wall.Id), ("stage", "prepare"), ("error", exception.ToString())));
+                        if (!load.Current) return;
+                        load.Wall.Status = WallStatus.Failed;
+                        _log.LogError(TraceLine.Format("DD_WALL_FAILED", ("wall", load.Wall.Id), ("stage", "prepare"), ("error", exception.ToString())));
                     });
                 }
             }
         });
     }
 
-    private void PrepareOnWorker(GameMeshLibrary library, LiveWall wall)
+    private void PrepareOnWorker(GameMeshLibrary library, WallLoad load)
     {
         var timer = Stopwatch.StartNew();
         string? failure = null;
         var loaded = 0;
         var unloadable = 0;
-        var slots = wall.Slots.ToArray();
+        var slots = load.Slots;
         foreach (var slot in slots)
         {
             if (slot.Part != null || slot.Unloadable) continue;
@@ -172,9 +195,9 @@ internal sealed class WallLoader
                 ballistic.Add(slot.Ballistic);
                 visual.Add(slot.VisualMaterial);
             }
-            var fit = wall.ContactSlot == null
-                ? WallFit.Run(wall.Definition, parts, shells, ballistic, visual)
-                : ContactPatch.Fit(wall.Definition, parts, shells, ballistic, visual, used.IndexOf(wall.ContactSlot), wall.Unpaired);
+            var fit = load.ContactSlot == null
+                ? WallFit.Run(load.Definition, parts, shells, ballistic, visual)
+                : ContactPatch.Fit(load.Definition, parts, shells, ballistic, visual, used.IndexOf(load.ContactSlot), load.Unpaired);
             fitText = fit + " unloadable=" + unloadable;
             if (!fit.Ok) failure = "fit: " + fit.Problem;
             else
@@ -188,11 +211,13 @@ internal sealed class WallLoader
         }
         catch (Exception exception) { failure = "fit: " + exception.Message; }
         var ms = timer.Elapsed.TotalMilliseconds;
-        _work.Post(() => Prepared(wall, failure, loaded, ms, fitted, selected, fitText));
+        _work.Post(() => Prepared(load, failure, loaded, ms, fitted, selected, fitText));
     }
 
-    private void Prepared(LiveWall wall, string? failure, int loaded, double ms, WallDefinition? fitted, HashSet<MeshSlot>? selected, string? fit)
+    private void Prepared(WallLoad load, string? failure, int loaded, double ms, WallDefinition? fitted, HashSet<MeshSlot>? selected, string? fit)
     {
+        if (!load.Current) return;
+        var wall = load.Wall;
         if (failure != null)
         {
             // Panels that do not fit their meshes are expected (trusses, invisible blockers): they stay intact.

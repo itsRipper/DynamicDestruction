@@ -26,8 +26,21 @@ public sealed class WallIndex
 
     public int Add(Vec3 min, Vec3 max)
     {
-        var id = _boxes.Count;
         _boxes.Add((min, max));
+        File(_boxes.Count - 1);
+        return _boxes.Count - 1;
+    }
+
+    // Buckets of the old box keep the id: a query checks the box itself.
+    public void Move(int id, Vec3 min, Vec3 max)
+    {
+        _boxes[id] = (min, max);
+        File(id);
+    }
+
+    private void File(int id)
+    {
+        var (min, max) = _boxes[id];
         var (i0, j0, k0) = Cell(min);
         var (i1, j1, k1) = Cell(max);
         for (var i = i0; i <= i1; i++)
@@ -37,7 +50,6 @@ public sealed class WallIndex
                     if (!_buckets.TryGetValue((i, j, k), out var list)) _buckets[(i, j, k)] = list = new List<int>(4);
                     list.Add(id);
                 }
-        return id;
     }
 
     public static (Vec3 Min, Vec3 Max) Bounds(WallDefinition definition, double margin = 0)

@@ -46,8 +46,7 @@ internal sealed class DevTools : IRaidFeature, IRaidTick
         var session = _walls.Session;
         var wall = session?.Contact(hit.point, hit.normal, hit.collider);
         if (wall == null) return;
-        var point = wall.Frame.Project(UnityMeshes.Vec(hit.point));
-        session!.ApplyImpact(wall, new WallImpact(point, 0, wall.NextImpact, ImpactSource.Aimed, 1), hit.point);
+        session!.Strike(wall, hit.point, hit.normal, ImpactSource.Aimed);
     }
 
     private void LogPosition(Player player)

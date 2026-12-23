@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using DynamicDestruction.Network;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
 using UnityEngine;
@@ -162,6 +163,10 @@ internal sealed class LiveWall
     public List<Transform> PropShells { get; } = new List<Transform>();
     public bool CandidatesAdded { get; set; }
     public MeshSlot? ContactSlot { get; set; }
+    // The hit a contact patch was made from: a co-op peer rebuilds the same patch from it.
+    public Vector3? ContactPoint { get; set; }
+    public Vector3 ContactNormal { get; set; }
+    public ContactShape ContactShape { get; set; }
     public bool Protected { get; set; }
     public string? Fit { get; set; }
 
@@ -177,11 +182,31 @@ internal sealed class LiveWall
     {
         var changed = 0;
         foreach (var impact in Pending)
-            if (State.Apply(impact)) changed++;
+            if (WallEventLog.Apply(State, impact)) changed++;
         Pending.Clear();
         return changed;
     }
-    public (Vec3 Min, Vec3 Max) Box { get; }
+
+    // A co-op client's own guess at a contact patch gives way to the host's. The object stays the same, so tools
+    // working on it, its index entry and its mesh slots remain valid; it loads again with the new outline.
+    public void Reshape(WallDefinition definition, ContactShape shape)
+    {
+        Refit(definition);
+        Box = WallIndex.Bounds(definition);
+        ContactShape = shape;
+        Unpaired = shape.Unpaired;
+        Shells.Clear();
+        Renderers.Clear();
+        Props = null;
+        Fit = null;
+        Protected = false;
+        Load = null;
+        Status = WallStatus.Dormant;
+    }
+
+    public (Vec3 Min, Vec3 Max) Box { get; private set; }
+    // The preparation whose result this wall takes; any other is out of date.
+    public WallLoad? Load { get; set; }
     public List<Transform?> Shells { get; } = new();
     public List<MeshSlot> Slots { get; } = new List<MeshSlot>();
     public List<Renderer> Renderers { get; } = new List<Renderer>();
@@ -201,6 +226,24 @@ internal sealed class LiveWall
     }
 
     public int AppliedRevision { get; set; }
+
+    // Already cut there, but the colliders still show the wall as it was before the running rebuild.
+    public bool OpenSoon(Point2 point) =>
+        Status == WallStatus.Ready && State.Revision != AppliedRevision && State.IsOpenAt(point);
+
+    // How far off a wall's faces a tool hit still counts as on it (m).
+    public const double ContactDepth = 0.15;
+
+    // Whether a hit another machine reported on this wall lies on material that is still there.
+    public bool Takes(Vector3 position)
+    {
+        if (Status == WallStatus.Failed || Protected || Collapsed) return false;
+        var world = UnityMeshes.Vec(OriginalPoint(position));
+        var depth = Frame.Depth(world);
+        var point = Frame.Project(world);
+        return depth >= -ContactDepth && depth <= Definition.Thickness + ContactDepth && State.Core.Contains(point) && !State.IsOpenAt(point);
+    }
+
     public int NextImpact { get; set; } = 1;
     public List<ConvexPolygon2> ShownHoles { get; } = new List<ConvexPolygon2>();
     public IReadOnlyList<ConvexPolygon2> ShownOpenings { get; set; } = System.Array.Empty<ConvexPolygon2>();
