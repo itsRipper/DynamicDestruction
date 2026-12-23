@@ -2,6 +2,7 @@ using System.IO;
 using BepInEx;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Network;
 using DynamicDestruction.World;
 
 namespace DynamicDestruction;
@@ -11,9 +12,14 @@ public sealed class Plugin : ModPlugin
 {
     public const string Guid = "itsripper.dynamicdestruction";
     public const string DisplayName = "Dynamic Destruction";
-    public const string Version = "1.0.1";
+    public const string Version = "1.1.0";
 
     private WallRuntime? _walls;
+
+    private void Start()
+    {
+        if (_walls != null) FikaIntegrationLoader.TryStart(gameObject, Logger);
+    }
 
     private void LateUpdate()
     {

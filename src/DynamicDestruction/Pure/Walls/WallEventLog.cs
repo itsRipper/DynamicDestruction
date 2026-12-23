@@ -31,13 +31,15 @@ public static class WallEventLog
     public static WallState Replay(WallDefinition definition, IEnumerable<WallImpact> impacts)
     {
         var state = new WallState(definition);
-        foreach (var impact in impacts)
-        {
-            if (impact.Source == ImpactSource.DevOpening && definition.DevOpening.Count > 0) state.ApplyOutline(definition.DevOpeningPolygon(), impact);
-            else if (impact.Source == ImpactSource.Collapse) state.ApplyOutline(definition.CoreRegionPolygon(), impact);
-            else state.Apply(impact);
-        }
+        foreach (var impact in impacts) Apply(state, impact);
         return state;
+    }
+
+    public static bool Apply(WallState state, WallImpact impact)
+    {
+        var definition = state.Definition;
+        if (impact.Source == ImpactSource.DevOpening && definition.DevOpening.Count > 0) return state.ApplyOutline(definition.DevOpeningPolygon(), impact);
+        return impact.Source == ImpactSource.Collapse ? state.ApplyOutline(definition.CoreRegionPolygon(), impact) : state.Apply(impact);
     }
 
     public static string Fingerprint(WallState state)

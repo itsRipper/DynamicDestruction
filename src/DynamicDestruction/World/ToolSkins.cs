@@ -17,7 +17,7 @@ internal static class ToolSkins
     private delegate void Hashed(Item __0, ref int __result);
     // Raise when a tool or charge model changes: EFT caches rendered item icons on disk under their
     // hash (IconsHash.GetItemHash) and would keep showing the old models.
-    private const int ModelRevision = 3;
+    private const int ModelRevision = 4;
     private static ToolSkin? _sledge, _torch;
     private static ManualLogSource? _log;
     private static string _directory = "";
@@ -64,7 +64,8 @@ internal static class ToolSkins
         {
             skin = torch ? _torch ??= new ToolSkin(Path.Combine(_directory, file), meshPrefix)
                 : _sledge ??= new ToolSkin(Path.Combine(_directory, file), meshPrefix);
-            DetailLog.Source?.LogInfo(TraceLine.Format("DD_TOOL_SKIN", ("file", file), ("renderers", skin.Apply(root))));
+            var renderers = skin.Apply(root);
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_TOOL_SKIN", ("file", file), ("renderers", renderers)));
         }
         catch (Exception error)
         {

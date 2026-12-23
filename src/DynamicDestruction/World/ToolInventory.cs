@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using BepInEx.Logging;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Pure.Walls;
 using EFT;
 using EFT.InventoryLogic;
 
@@ -12,13 +14,15 @@ internal sealed class ToolInventory
     private static readonly MongoID Pack = ToolIds.Pack;
     private static readonly MongoID Brick = ToolIds.Brick;
 
+    private readonly ManualLogSource _log;
     private readonly Player _player;
     private readonly HashSet<string> _spent = new(StringComparer.Ordinal);
     private readonly Func<Item, bool> _isTorch;
     private readonly Func<Item, bool> _isAvailableCharge, _isAvailablePack;
 
-    public ToolInventory(Player player)
+    public ToolInventory(Player player, ManualLogSource log)
     {
+        _log = log;
         _player = player;
         // Equipment searches recurse into unsearched bags too.
         _isTorch = item => item.TemplateId == Torch && _player.SearchController.IsItemKnown(item);
@@ -34,6 +38,29 @@ internal sealed class ToolInventory
     public Item? TorchItem() => CanUse() && _player.Equipment.TryFindItem(_isTorch, out var item) ? item : null;
     public Item? ChargeItem(bool pack) => CanUse() && _player.Equipment.TryFindItem(pack ? _isAvailablePack : _isAvailableCharge, out var item) ? item : null;
 
-    // The brick stays in EFT's inventory. Dropping and picking it up preserves its ID.
-    public bool TrySpendCharge(Item item) => ReferenceEquals(item, ChargeItem(item.TemplateId == Pack)) && _spent.Add(item.Id);
+    // Of the charge spent last.
+    public ChargeRemoval Removal { get; private set; }
+
+    // The transaction can finish later (a Fika client asks the host), so a spent charge is blocked at once.
+    public bool TrySpendCharge(Item item)
+    {
+        if (!ReferenceEquals(item, ChargeItem(item.TemplateId == Pack))) return false;
+        var controller = _player.InventoryController;
+        var removal = ItemManipulator.Discard(item, controller, simulate: true);
+        if (removal.Failed)
+        {
+            _log.LogWarning(TraceLine.Format("DD_CHARGE_KEPT", ("item", item.Id), ("error", removal.Error)));
+            return false;
+        }
+        _spent.Add(item.Id);
+        Removal = ChargeRemoval.Pending;
+        controller.TryRunNetworkTransaction(removal, result =>
+        {
+            Removal = result.Failed ? ChargeRemoval.Refused : ChargeRemoval.Removed;
+            if (!result.Failed) return;
+            _spent.Remove(item.Id);
+            _log.LogWarning(TraceLine.Format("DD_CHARGE_KEPT", ("item", item.Id), ("error", result.Error)));
+        });
+        return Removal != ChargeRemoval.Refused;
+    }
 }

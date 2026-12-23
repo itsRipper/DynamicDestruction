@@ -32,6 +32,13 @@ internal static class DiscoveryTests
             boxes.Add((min, max));
             index.Add(min, max);
         }
+        // Grown, shrunk or moved away, as a contact patch that takes the host's outline.
+        for (var id = 0; id < boxes.Count; id += 7)
+        {
+            var min = boxes[id].Item1 + new Vec3(random.NextDouble() * 20 - 10, 0, random.NextDouble() * 20 - 10);
+            boxes[id] = (min, min + new Vec3(random.NextDouble() * 12, random.NextDouble() * 4, random.NextDouble() * 0.6));
+            index.Move(id, boxes[id].Item1, boxes[id].Item2);
+        }
         var found = new List<int>();
         var exact = true;
         for (var q = 0; q < 300; q++)

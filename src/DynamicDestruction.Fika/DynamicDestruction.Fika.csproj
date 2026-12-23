@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Fika co-op layer, loaded by DynamicDestruction.dll only when Fika.Core 2.4.x is loaded. Never a BepInEx plugin.
+       FikaCore defaults to the one in SptRoot; pass -p:FikaCore=<path to Fika.Core.dll> otherwise. Fika is never packaged. -->
+  <PropertyGroup>
+    <!-- Fika.Core targets netstandard2.1; DynamicDestruction.dll is referenced as built (scripts\Build.ps1 builds it first). -->
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>DynamicDestruction.Fika</AssemblyName>
+    <RootNamespace>DynamicDestruction.Fika</RootNamespace>
+    <Version>1.1.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))=/_/</PathMap>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <DebugType>portable</DebugType>
+    <SptRoot Condition="'$(SptRoot)' == ''">$(SPT_ROOT)</SptRoot>
+    <Managed>$(SptRoot)\EscapeFromTarkov_Data\Managed</Managed>
+    <FikaCore Condition="'$(FikaCore)' == ''">$(SptRoot)\BepInEx\plugins\Fika\Fika.Core.dll</FikaCore>
+  </PropertyGroup>
+
+  <Target Name="RequireFika" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(FikaCore)')" Text="Fika.Core.dll not found at $(FikaCore). Pass -p:FikaCore=&lt;path&gt;." />
+  </Target>
+
+  <ItemGroup>
+    <Reference Include="DynamicDestruction"><HintPath>..\DynamicDestruction\bin\$(Configuration)\DynamicDestruction.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Fika.Core"><HintPath>$(FikaCore)</HintPath><Private>false</Private></Reference>
+    <GameReference Include="Assembly-CSharp;Comfort;Comfort.Unity;UnityEngine;UnityEngine.CoreModule" />
+    <Reference Include="@(GameReference)">
+      <HintPath>$(Managed)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx"><HintPath>$(SptRoot)\BepInEx\core\BepInEx.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

@@ -1,5 +1,6 @@
 using BepInEx.Logging;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Network;
 
 namespace DynamicDestruction.World;
 
@@ -19,7 +20,13 @@ internal sealed class WallRuntime : IRaidFeature, IRaidTick
     public void OnRaidStart(RaidScope raid)
     {
         if (!_settings.DestructionEnabled.Value || raid.IsHideout) return;
-        var session = new WallSession(_log, _settings, raid.World.LocationId ?? "");
+        // Walls only one machine opened would stop bullets and players differently on every peer.
+        if (DestructionNetwork.SessionRole() is not { } role)
+        {
+            _log.LogError(TraceLine.Format("DD_NET_REFUSED", ("reason", "Fika raid without a working Fika integration (see the errors above); walls stay intact")));
+            return;
+        }
+        var session = new WallSession(_log, _settings, raid.World.LocationId ?? "", role);
         Session = session;
         raid.OnEnd(() =>
         {

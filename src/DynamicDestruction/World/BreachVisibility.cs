@@ -147,6 +147,9 @@ internal sealed class BreachVisibility
 
     public void Activate() => _current = this;
 
+    // The wall's outline changes: Prepare scans it again.
+    public void Forget(LiveWall wall) => _views.Remove(wall);
+
     // Runs when the set of ready walls changes, so the one-off indexing cost lands at raid start.
     public void Prepare(IReadOnlyList<LiveWall> walls)
     {

@@ -28,6 +28,12 @@ internal static class DamageTests
 
     public static void Run()
     {
+        Check(ChargeFuse.Step(9, 10, ChargeRemoval.Removed) == FuseStep.Burn && ChargeFuse.Step(10, 10, ChargeRemoval.Removed) == FuseStep.Blow,
+            "fuse: a used-up charge goes off at its time");
+        Check(ChargeFuse.Step(10, 10, ChargeRemoval.Pending) == FuseStep.Burn, "fuse: no blast while the charge is still in the inventory");
+        Check(ChargeFuse.Step(1, 10, ChargeRemoval.Refused) == FuseStep.Defuse && ChargeFuse.Step(11, 10, ChargeRemoval.Refused) == FuseStep.Defuse,
+            "fuse: a charge the game keeps never goes off");
+        Check(ChargeFuse.Step(10 + ChargeFuse.MaxOverrun, 10, ChargeRemoval.Pending) == FuseStep.Blow, "fuse: a missing answer does not block the tools for good");
         Strength();
         foreach (var blast in new[] { (ImpactSource.Explosion, 7d), (ImpactSource.Explosion, 4.5), (ImpactSource.Rocket, 0d) })
         {

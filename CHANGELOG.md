@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Fika co-op support: the host's game decides what breaks and every player in the raid sees the same openings, including those made with the sledgehammer, blowtorch and charges.
+- Fixed the S-9 Black Sledgehammer and BT-43 Industrial Blowtorch looking like an axe and a knife, including old inventory icons that stayed in the icon cache.
+- Placed C4 packs and TP-200 bricks are now used up. Before, they stayed in your inventory and worked again in the next raid.
+
 ## 1.0.1
 
 - The log now only shows startup, a short raid summary, warnings and errors. Detailed logging for troubleshooting can be turned on with Diagnostics > DetailedLogging.
