@@ -12,7 +12,7 @@ public sealed class RaidScope
     private readonly List<Action> _cleanups = new();
     private readonly ManualLogSource _log;
 
-    public RaidScope(GameWorld world, Player mainPlayer, ManualLogSource log)
+    public RaidScope(GameWorld world, Player? mainPlayer, ManualLogSource log)
     {
         World = world;
         MainPlayer = mainPlayer;
@@ -20,7 +20,8 @@ public sealed class RaidScope
     }
 
     public GameWorld World { get; }
-    public Player MainPlayer { get; }
+    // Null on a Fika headless host.
+    public Player? MainPlayer { get; }
     public bool IsHideout => World is HideoutGameWorld;
 
     public void OnEnd(Action cleanup) => _cleanups.Add(cleanup);

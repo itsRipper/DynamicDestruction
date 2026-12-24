@@ -84,6 +84,9 @@ internal sealed class SceneIndex
                 Add(target, renderer.bounds, Kind.Renderer);
                 _visit?.Invoke(renderer);
             }
+            if (_renderers.Count == 0 && SceneRenderers.Stripped && target.TryGetComponent<MeshFilter>(out var filter) &&
+                SceneRenderers.TryGet(filter, out var kept))
+                Add(target, kept.Bounds, Kind.Renderer);
             target.GetComponents(_colliders);
             foreach (var collider in _colliders)
                 if (!collider.isTrigger) Add(target, collider.bounds, Kind.Collider);

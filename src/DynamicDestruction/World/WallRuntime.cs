@@ -26,6 +26,7 @@ internal sealed class WallRuntime : IRaidFeature, IRaidTick
             _log.LogError(TraceLine.Format("DD_NET_REFUSED", ("reason", "Fika raid without a working Fika integration (see the errors above); walls stay intact")));
             return;
         }
+        if (SceneRenderers.Stripped) _log.LogInfo(TraceLine.Format("DD_HEADLESS_HOST", ("keptRenderers", SceneRenderers.Count)));
         var session = new WallSession(_log, _settings, raid.World.LocationId ?? "", role);
         Session = session;
         raid.OnEnd(() =>
