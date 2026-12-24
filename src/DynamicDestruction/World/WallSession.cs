@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using BepInEx.Logging;
+using Comfort.Common;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Network;
@@ -61,16 +62,20 @@ internal sealed partial class WallSession
 
     public IReadOnlyList<LiveWall> Walls => _walls;
 
-    public void Start(Player player)
+    // No player on a Fika headless host: it only resolves impacts, its clients hold the tools.
+    public void Start(Player? player)
     {
         Explosions.Exploded += OnExplosion;
         var effects = _effects = new OpeningEffects(_log, _settings, _sceneSource);
         _rebuilds = new RebuildPipeline(_log, _work, _slots, effects, () => _collapse?.MarkDirty());
-        _tools = new BreachingTools(player, this, _settings, _log, effects.Breach, effects.Audio);
-        HammerHits.Hit = HammerSlam.Hit = _tools.Hammer;
-        HammerSlam.Thud = _tools.Thud;
-        HammerSlam.Whoosh = _tools.Swing;
-        HammerSlam.Begin(player);
+        if (player != null)
+        {
+            _tools = new BreachingTools(player, this, _settings, _log, effects.Breach, effects.Audio);
+            HammerHits.Hit = HammerSlam.Hit = _tools.Hammer;
+            HammerSlam.Thud = _tools.Thud;
+            HammerSlam.Whoosh = _tools.Swing;
+            HammerSlam.Begin(player);
+        }
         _scene = new SceneIndex(effects.RubbleCandidate);
         if (_settings.BreachVisibility.Value)
         {
@@ -309,16 +314,28 @@ internal sealed partial class WallSession
     {
         _nextPrewarm = Time.unscaledTime + PrewarmSeconds;
         var radius = _settings.PrewarmRadius.Value;
-        var camera = Camera.main;
-        if (radius <= 0 || camera == null || _loader.Library == null || _loader.Queued > 4) return;
-        _index.Query(UnityMeshes.Vec(camera.transform.position), radius, _query);
+        if (radius <= 0 || _loader.Library == null || _loader.Queued > 4) return;
         var requested = 0;
+        var camera = Camera.main;
+        if (camera != null) requested = PrewarmAround(camera.transform.position, radius, requested);
+        // The host resolves its clients' tool hits and charge placements with its own walls, and a headless host
+        // has no camera at all.
+        if (_role != NetRole.Host || !Singleton<GameWorld>.Instantiated) return;
+        foreach (var player in Singleton<GameWorld>.Instance.AllAlivePlayersList)
+            if (requested < 4 && player != null && !player.IsAI) requested = PrewarmAround(player.Position, radius, requested);
+    }
+
+    private int PrewarmAround(Vector3 position, double radius, int requested)
+    {
+        _index.Query(UnityMeshes.Vec(position), radius, _query);
         foreach (var id in _query)
         {
+            if (requested >= 4) break;
             if (_walls[id].Status != WallStatus.Dormant) continue;
             _loader.Request(_walls[id]);
-            if (++requested >= 4) break;
+            requested++;
         }
+        return requested;
     }
 
     private void UpdateBreach()
@@ -346,6 +363,10 @@ internal sealed partial class WallSession
     private void OnWallReady(LiveWall wall, int loaded, double ms)
     {
         _collapse?.MarkDirty();
+        // A blast that arrived while the door loaded (a co-op client gets the host's events for patches it has not
+        // built yet) opened it only now; a leaf with a hole in it does not stay on its hinges.
+        if (wall.DoorAnchor != null && wall.LastBlast.HasValue && (wall.State.OpenArea > 0 || wall.State.ReleasedArea > 0))
+            BlowDoor(wall, wall.LastBlast.Value, wall.LastStrength, null);
         if (_settings.HideAttachedProps.Value && wall.DoorAnchor == null)
         {
             try

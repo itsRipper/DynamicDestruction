@@ -54,7 +54,7 @@ Dynamic Destruction works in Fika 2.4 co-op raids. The host's game decides what 
 
 ## Installation
 
-Close the game and server, then extract `DynamicDestruction-1.1.0-SPT4.1.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
+Close the game and server, then extract `DynamicDestruction-1.1.1-SPT4.1.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
 
 ## Configuration
 

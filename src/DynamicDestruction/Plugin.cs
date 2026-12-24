@@ -12,13 +12,15 @@ public sealed class Plugin : ModPlugin
 {
     public const string Guid = "itsripper.dynamicdestruction";
     public const string DisplayName = "Dynamic Destruction";
-    public const string Version = "1.1.0";
+    public const string Version = "1.1.1";
 
     private WallRuntime? _walls;
 
     private void Start()
     {
-        if (_walls != null) FikaIntegrationLoader.TryStart(gameObject, Logger);
+        if (_walls == null) return;
+        FikaIntegrationLoader.TryStart(gameObject, Logger);
+        SceneRenderers.Install();
     }
 
     private void LateUpdate()
@@ -55,6 +57,7 @@ public sealed class Plugin : ModPlugin
     {
         base.OnDestroy();
         ToolSkins.Uninstall();
+        SceneRenderers.Uninstall();
         Explosions.Uninstall();
     }
 }

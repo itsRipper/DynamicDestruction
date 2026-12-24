@@ -7,7 +7,6 @@ using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
 using EFT.Ballistics;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace DynamicDestruction.World;
 
@@ -81,8 +80,11 @@ internal sealed class MeshSlotRegistry
         else
         {
             // Doors can swing after scene indexing. Sample just this leaf's current hierarchy.
-            foreach (var renderer in door.GetComponentsInChildren<MeshRenderer>())
-                items.Add(new SceneIndex.Item(renderer.gameObject, renderer.bounds, SceneIndex.Kind.Renderer));
+            foreach (var filter in door.GetComponentsInChildren<MeshFilter>())
+                if (filter.TryGetComponent<MeshRenderer>(out var renderer))
+                    items.Add(new SceneIndex.Item(filter.gameObject, renderer.bounds, SceneIndex.Kind.Renderer));
+                else if (SceneRenderers.WasKept(filter) && filter.sharedMesh != null)
+                    items.Add(new SceneIndex.Item(filter.gameObject, SceneRenderers.CurrentBounds(filter), SceneIndex.Kind.Renderer));
             foreach (var shape in door.GetComponentsInChildren<Collider>())
                 if (SurfaceRules.DoorOwner(shape) == door)
                     items.Add(new SceneIndex.Item(shape.gameObject, shape.bounds, SceneIndex.Kind.Collider));
@@ -98,23 +100,22 @@ internal sealed class MeshSlotRegistry
             var shell = go.transform.parent != null ? go.transform.parent : go.transform;
             if (item.Kind == SceneIndex.Kind.Renderer)
             {
-                var renderer = go.GetComponent<MeshRenderer>();
                 var filter = go.GetComponent<MeshFilter>();
-                if (renderer == null || filter == null || filter.sharedMesh == null || !seen.Add(filter)) continue;
+                if (filter == null || filter.sharedMesh == null || !SceneRenderers.TryGet(filter, out var facts) || !seen.Add(filter)) continue;
                 // Vehicles remain occluders even when the blast hits an adjacent panel.
                 if (vehicles.Contains(filter, filter.sharedMesh) || SurfacePolicy.LightingVolume(filter.sharedMesh.name) ||
                     SurfacePolicy.LightingVolume(go.name)) continue;
                 // Environment and audio volumes have disabled Cube renderers
                 // exactly on the visible wall. They must not vote in the fit.
                 // Keep temporarily culled renderers and ordinary box props.
-                if (filter.sharedMesh.name == "Cube" && (!renderer.enabled ||
+                if (filter.sharedMesh.name == "Cube" && (!facts.Enabled ||
                     go.GetComponent<Collider>() is { isTrigger: true })) continue;
                 var role = PartRoles.FromName(go.name);
-                if (renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly) role = PartRole.Shadow;
+                if (facts.ShadowsOnly) role = PartRole.Shadow;
                 else if (role == PartRole.Other || role == PartRole.MovementCollider || role == PartRole.BallisticCollider) role = PartRole.Visual;
                 var slot = Slot(wall, filter.sharedMesh, role, shell, filter);
                 slot.Filters.AddUnique(filter);
-                if (slot.VisualMaterial == null && renderer.sharedMaterial != null) slot.VisualMaterial = renderer.sharedMaterial.name;
+                slot.VisualMaterial ??= facts.Material;
             }
             else if (item.Kind == SceneIndex.Kind.Collider)
                 foreach (var collider in go.GetComponents<Collider>())

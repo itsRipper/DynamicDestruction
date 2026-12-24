@@ -36,20 +36,24 @@ internal sealed class BlownDoors
         }
         var bounds = new Bounds();
         var any = false;
-        foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(false))
+        // A headless host has no renderers (SceneRenderers); its leaf is only the body that clears the doorway.
+        foreach (var filter in root.GetComponentsInChildren<MeshFilter>(false))
         {
-            if (_lowerLods.Contains(renderer)) continue;
-            var filter = renderer.GetComponent<MeshFilter>();
-            if (filter == null || filter.sharedMesh == null) continue;
-            var copy = new GameObject(renderer.name) { layer = DebrisPool.Layer };
+            if (filter.sharedMesh == null) continue;
+            var renderer = filter.GetComponent<MeshRenderer>();
+            if (renderer == null ? !SceneRenderers.WasKept(filter) : _lowerLods.Contains(renderer)) continue;
+            var copy = new GameObject(filter.name) { layer = DebrisPool.Layer };
             copy.transform.SetParent(leaf.transform, false);
-            copy.transform.SetPositionAndRotation(renderer.transform.position, renderer.transform.rotation);
-            copy.transform.localScale = renderer.transform.lossyScale;
+            copy.transform.SetPositionAndRotation(filter.transform.position, filter.transform.rotation);
+            copy.transform.localScale = filter.transform.lossyScale;
             copy.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
-            var shown = copy.AddComponent<MeshRenderer>();
-            shown.sharedMaterials = renderer.sharedMaterials;
-            shown.shadowCastingMode = renderer.shadowCastingMode;
-            shown.receiveShadows = renderer.receiveShadows;
+            if (renderer != null)
+            {
+                var shown = copy.AddComponent<MeshRenderer>();
+                shown.sharedMaterials = renderer.sharedMaterials;
+                shown.shadowCastingMode = renderer.shadowCastingMode;
+                shown.receiveShadows = renderer.receiveShadows;
+            }
             var local = filter.sharedMesh.bounds;
             for (var corner = 0; corner < 8; corner++)
             {

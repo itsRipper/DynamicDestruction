@@ -118,6 +118,8 @@ internal sealed partial class WallSession
             wall.NextImpact++;
             wall.LastBlast = position;
             wall.LastStrength = strength;
+            // Other blasts are judged once the wall has loaded (OnWallReady): only then is it known whether they opened it.
+            if (source.Placed()) BlowDoor(wall, position, strength, source);
             DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_EVENT", ("wall", wall.Id), ("event", WallEventLog.Format(impact))));
             if (_role == NetRole.Host) Publish(wall, impact, position, normal, cue, origin);
             return true;
@@ -131,13 +133,7 @@ internal sealed partial class WallSession
         var leaf = wall.DoorAnchor == null ? 0 : wall.Definition.RegionPolygon().Area;
         var cutFree = changed && !blast && leaf > 0 &&
             (wall.State.OpenArea >= 0.3 * leaf || wall.State.ReleasedArea >= 0.15 * leaf);
-        if ((blast || cutFree) && !wall.Blown && wall.DoorAnchor != null &&
-            wall.DoorAnchor.GetComponentInParent<EFT.Interactive.InteractableObject>() is EFT.Interactive.Door door &&
-            _doors.Blow(door, position, blast ? strength : 0))
-        {
-            wall.Blown = true;
-            DetailLog.Source?.LogInfo(TraceLine.Format("DD_DOOR_BLOWN", ("wall", wall.Id), ("door", door.name), ("source", source)));
-        }
+        if (blast || cutFree) BlowDoor(wall, position, blast ? strength : 0, source);
         var outcome = wall.State.LastOutcome;
         var recorded = outcome != ImpactOutcome.Missed && outcome != ImpactOutcome.Duplicate && outcome != ImpactOutcome.Resisted;
         // Every sequence is used once, whatever the outcome (a reused one is a duplicate for good).
@@ -157,6 +153,15 @@ internal sealed partial class WallSession
         // Also misses and resisted hits: they weaken the wall and use up a sequence number.
         if (_role == NetRole.Host) Publish(wall, impact, position, normal, cue, origin);
         return recorded;
+    }
+
+    private void BlowDoor(LiveWall wall, Vector3 position, double strength, ImpactSource? source)
+    {
+        if (wall.Blown || wall.DoorAnchor == null ||
+            wall.DoorAnchor.GetComponentInParent<EFT.Interactive.InteractableObject>() is not EFT.Interactive.Door door ||
+            !_doors.Blow(door, position, strength)) return;
+        wall.Blown = true;
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_DOOR_BLOWN", ("wall", wall.Id), ("door", door.name), ("source", source?.ToString() ?? "pending")));
     }
 
     private WallImpact PlacedImpact(LiveWall wall, Vector3 position, bool pack) =>

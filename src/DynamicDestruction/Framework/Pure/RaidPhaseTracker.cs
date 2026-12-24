@@ -34,7 +34,8 @@ public sealed class RaidPhaseTracker
             _worldId = worldId;
             return RaidTransition.WorldCreated;
         }
-        if (!_playerReady && playerExists)
+        // A Fika headless host never gets a main player; there the game start stands in for it.
+        if (!_playerReady && (playerExists || gameStarted))
         {
             _playerReady = true;
             return RaidTransition.PlayerReady;

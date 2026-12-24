@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- Fixed walls and doors never breaking in Fika raids hosted by a headless client. Explosions did nothing, and charges could not be placed.
+- Fixed doors breaking apart and staying usable for Fika clients when a charge blew them, instead of coming off their hinges.
+
 ## 1.1.0
 
 - Fika co-op support: the host's game decides what breaks and every player in the raid sees the same openings, including those made with the sledgehammer, blowtorch and charges.
