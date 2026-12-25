@@ -1,8 +1,10 @@
 using System;
-using DynamicDestruction.Framework;
+using System.Reflection;
 using EFT;
 using EFT.Interactive;
 using EFT.UI;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace DynamicDestruction.World;
 
@@ -10,7 +12,6 @@ namespace DynamicDestruction.World;
 // Walls keep the placement keys: a menu on every wall was intrusive.
 internal sealed class BreachPrompt
 {
-    private delegate void After(IInteractive __1, ref AvailableInteractionState __result);
     private static BreachPrompt? _active;
 
     private readonly ToolInventory _inventory;
@@ -18,9 +19,16 @@ internal sealed class BreachPrompt
     // The door whose menu was built last: the one the player is looking at when choosing an action.
     private EFT.Interactive.Door? _door;
 
-    public static void Install(PatchSet patches) =>
-        patches.Postfix(PatchSet.Method(typeof(InteractionContextHelper), nameof(InteractionContextHelper.GetAvailableActions),
-            typeof(GamePlayerOwner), typeof(IInteractive)), new After(Door));
+    public static void Install() => new AvailableActionsPatch().Enable();
+
+    private sealed class AvailableActionsPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(InteractionContextHelper),
+            nameof(InteractionContextHelper.GetAvailableActions), new[] { typeof(GamePlayerOwner), typeof(IInteractive) });
+
+        [PatchPostfix]
+        private static void Postfix(IInteractive __1, AvailableInteractionState __result) => Door(__1, __result);
+    }
 
     public BreachPrompt(ToolInventory inventory, Action<bool, EFT.Interactive.Door?> place)
     {
@@ -30,10 +38,10 @@ internal sealed class BreachPrompt
         _active = this;
     }
 
-    private static void Door(IInteractive __1, ref AvailableInteractionState __result)
+    private static void Door(IInteractive target, AvailableInteractionState? state)
     {
-        if (__1 is EFT.Interactive.Door { DoorState: EDoorState.Shut or EDoorState.Locked } door && __result?.Actions != null)
-            _active?.Add(__result, door);
+        if (target is EFT.Interactive.Door { DoorState: EDoorState.Shut or EDoorState.Locked } door && state?.Actions != null)
+            _active?.Add(state, door);
     }
 
     private void Add(AvailableInteractionState state, EFT.Interactive.Door door)

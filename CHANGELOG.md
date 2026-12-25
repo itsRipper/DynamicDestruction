@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0
+
+- For SPT 5.0.0 and Fika 3.0. For SPT 4.1, keep using version 1.x.
+- Blowtorch cuts are now calculated more precisely: they stay narrow and follow your whole line.
+- Broken pieces and rebar no longer float in openings made by several blasts next to each other.
+- Charges placed near the edge of a wall section now open the neighbouring section too, instead of leaving a straight cut.
+- Charges beside windows and doors no longer leave thin strips of wall or paper-thin edges, and openings under a ceiling break off unevenly.
+- Walls between two windows can now be blown open.
+- Cabinets and other objects fixed to a wall no longer stay half cut in mid-air, and window trim breaks with the wall.
+- Charges placed low on a wall now open it down to the floor in more places.
+
 ## 1.1.1
 
 - Fixed walls and doors never breaking in Fika raids hosted by a headless client. Explosions did nothing, and charges could not be placed.

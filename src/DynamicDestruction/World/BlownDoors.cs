@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using EFT.Interactive;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -18,7 +19,7 @@ internal sealed class BlownDoors
     private readonly List<(MeshFilter Filter, Mesh Original)> _emptied = new();
     private readonly List<Collider> _disabled = new();
     private Mesh? _empty;
-    private readonly Collider[] _overlaps = new Collider[48];
+    private readonly Il2CppReferenceArray<Collider> _overlaps = new(48);
 
     public bool Blow(Door door, Vector3 blast, double strength)
     {

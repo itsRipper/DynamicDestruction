@@ -6,6 +6,7 @@ using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Network;
 using DynamicDestruction.Pure.Walls;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
@@ -14,7 +15,7 @@ namespace DynamicDestruction.World;
 // not cover, and the impact applied to the wall's state.
 internal sealed partial class WallSession
 {
-    private readonly RaycastHit[] _groundHits = new RaycastHit[32];
+    private readonly Il2CppStructArray<RaycastHit> _groundHits = new(32);
     private readonly Queue<BlastScan> _scans = new();
     private readonly BlownDoors _doors = new();
 
@@ -40,7 +41,7 @@ internal sealed partial class WallSession
         if (!scan.Step(this)) _scans.Enqueue(scan);
     }
 
-    internal LiveWall? Contact(Vector3 position, Vector3 normal, Collider collider, bool allowDoor = false)
+    internal LiveWall? Contact(Vector3 position, Vector3 normal, Collider collider, bool allowDoor = false, ImpactSource? charge = null, bool blast = false)
     {
         if (!SurfaceRules.SupportedShape(collider)) return null;
         if (!_rules.StaticTarget(collider))
@@ -58,6 +59,8 @@ internal sealed partial class WallSession
         _index.Query(world, 0.18, _query);
         LiveWall? best = null;
         LiveWall? loading = null;
+        LiveWall? clipped = null;
+        LiveWall? beside = null;
         var nearest = LiveWall.ContactDepth;
         foreach (var id in _query)
         {
@@ -67,10 +70,22 @@ internal sealed partial class WallSession
             var depth = wall.Frame.Depth(world);
             var distance = Math.Min(Math.Abs(depth), Math.Abs(depth - wall.Definition.Thickness));
             var point = wall.Frame.Project(world);
-            if (distance > LiveWall.ContactDepth || !wall.State.Core.Contains(point)) continue;
+            if (distance > LiveWall.ContactDepth) continue;
+            if (!wall.State.Core.Contains(point))
+            {
+                // Discovered cores stop 10 cm short of their last cell, so a hit between two panels lies in neither.
+                if (blast && wall.ContactSlot == null && wall.Status != WallStatus.Failed && wall.State.Core.Contains(point, 0.101) &&
+                    !wall.State.IsOpenAt(point) && wall.Owns(collider)) beside ??= wall;
+                continue;
+            }
             // A patch started here would be anchored in a hole, where no co-op client can find its surface.
             if (wall.OpenSoon(point) && wall.Owns(collider)) return null;
             if (distance > nearest || wall.State.IsOpenAt(point)) continue;
+            if (charge != null && wall.ContactSlot != null && wall.Status != WallStatus.Failed && ContactPatch.CutsShort(wall.Definition, point, charge.Value))
+            {
+                clipped = wall;
+                continue;
+            }
             if (wall.Status == WallStatus.Failed)
             {
                 if (wall.Protected || wall.ContactSlot != null && point.U * point.U + point.V * point.V < 0.01) return null;
@@ -91,7 +106,12 @@ internal sealed partial class WallSession
                 break;
             }
         }
-        return best ?? loading ?? CreateContact(position, normal, collider);
+        if (best == null && loading == null && beside != null)
+        {
+            if (beside.Status != WallStatus.Ready) _loader.Request(beside);
+            return beside;
+        }
+        return best ?? loading ?? CreateContact(position, normal, collider) ?? clipped;
     }
 
     internal void Prioritize(LiveWall wall) => _loader.Prioritize(wall);
@@ -188,10 +208,32 @@ internal sealed partial class WallSession
         var preview = origin == 0 ? _rebuilds?.TakePreview() : null;
         var impact = PlacedImpact(wall, position, pack);
         var before = wall.State.Revision;
-        if (!ApplyImpact(wall, impact, position, normal: normal, cue: BreachCue.Charge, origin: origin) || wall.State.Revision == before) return;
-        var prepared = _rebuilds != null && _rebuilds.Publish(preview, wall, impact.Sequence);
-        DetailLog.Source?.LogInfo(TraceLine.Format("DD_DETONATE", ("wall", wall.Id), ("source", impact.Source),
-            ("prepared", prepared), ("frame", Time.frameCount)));
+        if (!ApplyImpact(wall, impact, position, normal: normal, cue: BreachCue.Charge, origin: origin)) return;
+        if (wall.State.Revision != before)
+        {
+            var prepared = _rebuilds != null && _rebuilds.Publish(preview, wall, impact.Sequence);
+            DetailLog.Source?.LogInfo(TraceLine.Format("DD_DETONATE", ("wall", wall.Id), ("source", impact.Source),
+                ("prepared", prepared), ("frame", Time.frameCount)));
+        }
+        Spill(wall, impact, position, normal, origin);
+    }
+
+    // Discovery splits one surface into panels: a charge near a border also opens the panels beside it, or its hole
+    // would end there in a straight line.
+    private void Spill(LiveWall wall, WallImpact impact, Vector3 position, Vector3 normal, int origin)
+    {
+        if (wall.DoorAnchor != null) return;
+        var near = new List<int>();
+        _index.Query(UnityMeshes.Vec(position), 2.5, near);
+        foreach (var id in near)
+        {
+            var other = _walls[id];
+            if (other == wall || other.DoorAnchor != null || other.ContactSlot != null || other.Collapsed || other.Protected || other.Status == WallStatus.Failed) continue;
+            if (SharedSlab.Continue(wall.Definition, impact.Point, impact.Source, other.Definition) is not { } point) continue;
+            _loader.Request(other);
+            if (other.Status == WallStatus.Dormant) continue;
+            ApplyImpact(other, new WallImpact(point, 0, other.NextImpact, impact.Source, impact.Strength), position, normal: normal, origin: origin);
+        }
     }
 
     private bool Supported(Vector3 origin)
@@ -316,6 +358,12 @@ internal sealed partial class WallSession
         return Mathf.Max(size.x, Mathf.Max(size.y, size.z)) >= 2f ? hit.distance : reach;
     }
 
+    private static Point2 IntoCore(LiveWall wall, Point2 point)
+    {
+        var (min, max) = wall.State.Core.Bounds();
+        return new Point2(Math.Max(min.U, Math.Min(max.U, point.U)), Math.Max(min.V, Math.Min(max.V, point.V)));
+    }
+
     // The discovery pass tests a whole panel. Recheck the actual exit and
     // shoulders against the current raid geometry, especially after floor damage.
     private bool SupportedOpening(LiveWall wall, Point2 point, ImpactSource source)
@@ -325,6 +373,8 @@ internal sealed partial class WallSession
         var radius = source == ImpactSource.Pack ? 0.9 : source == ImpactSource.Charge ? 0.5 :
             Math.Min(0.9, wall.Definition.Damage.HoleRadius);
         var bounds = wall.State.Core.Bounds();
+        // A charge on the neighbouring panel lies outside this one: check where its hole enters.
+        if (source.Placed()) point = IntoCore(wall, point);
         if (!floor && point.V < bounds.Min.V + 0.45)
             point = new Point2(point.U, Math.Min(bounds.Max.V, bounds.Min.V + 0.45));
         for (var i = 0; i < (floor ? 9 : 3); i++)
@@ -363,7 +413,7 @@ internal sealed partial class WallSession
         private void Resolve(WallSession session, RaycastHit hit, bool retry)
         {
             if (hit.collider == null) return;
-            var wall = session.Contact(hit.point, hit.normal, hit.collider, allowDoor: true);
+            var wall = session.Contact(hit.point, hit.normal, hit.collider, allowDoor: true, blast: true);
             if (wall == null || !_handled.Add(wall)) return;
             if (wall.Status == WallStatus.Preparing && wall.ContactSlot == null && !retry)
             {
@@ -377,6 +427,7 @@ internal sealed partial class WallSession
         private void Apply(WallSession session, LiveWall wall, RaycastHit hit)
         {
             var contact = wall.Frame.Project(UnityMeshes.Vec(wall.OriginalPoint(hit.point)));
+            if (wall.ContactSlot == null) contact = IntoCore(wall, contact);
             var impact = new WallImpact(contact, hit.distance, wall.NextImpact, _source, _strength);
             if (wall.State.InReach(impact)) session.ApplyImpact(wall, impact, _origin, _at);
         }

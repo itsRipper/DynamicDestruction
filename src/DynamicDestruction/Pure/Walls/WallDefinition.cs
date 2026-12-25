@@ -21,6 +21,17 @@ public sealed class WallDefinition
     // The panel itself when Region reaches into neighbouring panels (discovered walls): what a collapse removes and
     // the support graph measures. Empty = the region.
     public List<double[]> CoreRegion { get; set; } = new List<double[]>();
+    // What lies beyond the region's -u, +u, -v, +v side; empty = plain.
+    public PanelEdge[] Edges { get; set; } = Array.Empty<PanelEdge>();
+    // From an open side to the wall's real end, measured by the fit: a hole stopping at the region leaves a sliver there.
+    public double[] OpenReach { get; set; } = Array.Empty<double>();
+    // Closed doors in the region with their frames (minU, minV, maxU, maxV): blasts leave them standing whole.
+    public List<double[]> Doors { get; set; } = new List<double[]>();
+    // Discovered walls: per GroundStep along u from GroundFrom, where the slab's material under the panel ends. The
+    // panel's own lower edge may lie in the middle of the wall.
+    public double[] Ground { get; set; } = Array.Empty<double>();
+    public double GroundFrom { get; set; }
+    public double GroundStep { get; set; }
     public List<double[]> DevOpening { get; set; } = new List<double[]>();
     public List<WallShell> Shells { get; set; } = new List<WallShell>();
     public double RimUvPerMetre { get; set; } = 1.0;
@@ -57,6 +68,12 @@ public sealed class WallDefinition
             DepthTolerance = DepthTolerance,
             Region = Copy(Region),
             CoreRegion = Copy(CoreRegion),
+            Edges = (PanelEdge[])Edges.Clone(),
+            OpenReach = (double[])OpenReach.Clone(),
+            Doors = Copy(Doors),
+            Ground = (double[])Ground.Clone(),
+            GroundFrom = GroundFrom,
+            GroundStep = GroundStep,
             DevOpening = Copy(DevOpening),
             Shells = shells,
             RimUvPerMetre = RimUvPerMetre,
@@ -72,6 +89,24 @@ public sealed class WallDefinition
 
     public WallFrame Frame() => new WallFrame(Vector(Origin, "origin"), Vector(Normal, "normal"), Vector(U, "u"), Vector(V, "v"));
     public ConvexPolygon2 RegionPolygon() => Polygon(Region, "region");
+    public PanelEdge Edge(int side) => side < Edges.Length ? Edges[side] : PanelEdge.Plain;
+
+    // Where holes are cut: the region, moved out at open sides and in by `ragged` at rough ones.
+    public ConvexPolygon2 CutRegionPolygon(double ragged = 0)
+    {
+        var region = RegionPolygon();
+        if (Edges.Length == 0) return region;
+        var (min, max) = region.Bounds();
+        double Move(int side) => Edge(side) == PanelEdge.Open ? side < OpenReach.Length ? OpenReach[side] : 0 : Edge(side) == PanelEdge.Rough ? -ragged : 0;
+        return ConvexPolygon2.Rectangle(min.U - Move(0), max.U + Move(1), min.V - Move(2), max.V + Move(3));
+    }
+
+    public double GroundAt(double u)
+    {
+        if (Ground.Length == 0) return CoreRegionPolygon().Bounds().Min.V;
+        return Ground[Math.Max(0, Math.Min(Ground.Length - 1, (int)Math.Floor((u - GroundFrom) / GroundStep)))];
+    }
+
     public ConvexPolygon2 DevOpeningPolygon() => Polygon(DevOpening, "devOpening");
     public ConvexPolygon2 CoreRegionPolygon() => CoreRegion.Count > 0 ? Polygon(CoreRegion, "coreRegion") : RegionPolygon();
 
@@ -115,6 +150,16 @@ public sealed class WallDefinition
         try { return new ConvexPolygon2(points); }
         catch (ArgumentException exception) { throw new FormatException(WallId + ": " + name + ": " + exception.Message); }
     }
+}
+
+public enum PanelEdge
+{
+    // The region's border is the wall's own, or another panel goes on behind it.
+    Plain,
+    // Other structure begins (a ceiling, a cross wall): a hole breaks off unevenly before it.
+    Rough,
+    // A window or doorway.
+    Open,
 }
 
 public sealed class WallShell

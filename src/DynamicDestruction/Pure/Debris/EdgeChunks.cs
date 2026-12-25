@@ -23,12 +23,13 @@ public readonly struct EdgeChunk
 }
 
 // Only where wall is left behind the edge: edges between pieces of one opening and at the panel's border lie in the air.
+// gone: material another panel of the same slab already removed.
 public static class EdgeChunks
 {
     public static bool Crumbles(WallDefinition wall) =>
         wall.Material is "concrete" or "brick" or "plaster" && wall.Thickness >= 0.06;
 
-    public static List<EdgeChunk> Plan(WallDefinition wall, IReadOnlyList<ConvexPolygon2> holes, int maxChunks = 220)
+    public static List<EdgeChunk> Plan(WallDefinition wall, IReadOnlyList<ConvexPolygon2> holes, Func<Vec3, bool>? gone = null, int maxChunks = 220)
     {
         var chunks = new List<EdgeChunk>();
         if (!Crumbles(wall) || holes.Count == 0) return chunks;
@@ -39,7 +40,7 @@ public static class EdgeChunks
         var baseSize = Math.Min(0.16, Math.Max(0.05, thickness * 0.45)) * (brick ? 1.2 : 1);
         var spacing = baseSize * 1.1;
         var rows = Math.Max(1, (int)Math.Round(thickness / (baseSize * 1.2)));
-        var random = new Random((int)(FracturePattern.Seed(wall.WallId) & 0x7fffffff));
+        var seed = (int)(FracturePattern.Seed(wall.WallId) & 0x7fffffff);
         for (var h = 0; h < holes.Count; h++)
         {
             var hole = holes[h];
@@ -53,6 +54,9 @@ public static class EdgeChunks
                 var inward = hole.Outward(e) * -1;
                 for (var s = 0; s < steps; s++)
                 {
+                    // Seeded by place: lumps stay put when others along the opening disappear.
+                    var place = a + (b - a) * ((s + 0.5) / steps);
+                    var random = new Random(seed ^ (int)Math.Round(place.U * 100) * 7919 ^ (int)Math.Round(place.V * 100) * 104729);
                     var t = (s + 0.2 + random.NextDouble() * 0.6) / steps;
                     var at = a + (b - a) * t;
                     if (!Backed(region, holes, at - inward * 0.03)) continue;
@@ -63,6 +67,7 @@ public static class EdgeChunks
                         // Half embedded in the edge: the centre sits a little inside the opening.
                         var into = size * (0.1 + random.NextDouble() * 0.25);
                         var depth = thickness * (row + 0.2 + random.NextDouble() * 0.6) / rows;
+                        if (gone != null && gone(frame.World(at - inward * 0.03, depth))) continue;
                         var centre = frame.World(at + inward * into, depth);
                         var euler = new Vec3(random.NextDouble() * 360, random.NextDouble() * 360, random.NextDouble() * 360);
                         chunks.Add(new EdgeChunk(centre, size, euler, random.Next(DebrisPlanner.ShapeVariants)));

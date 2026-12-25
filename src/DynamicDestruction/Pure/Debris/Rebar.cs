@@ -16,7 +16,7 @@ public static class Rebar
     public static bool Reinforced(WallDefinition wall) =>
         wall.Material == WallMaterials.Concrete.Key && wall.Thickness >= MinThickness;
 
-    public static List<Vec3[]> Plan(WallDefinition wall, IReadOnlyList<ConvexPolygon2> holes, Vec3 blast, int maxBars = 160)
+    public static List<Vec3[]> Plan(WallDefinition wall, IReadOnlyList<ConvexPolygon2> holes, Vec3 blast, Func<Vec3, bool>? gone = null, int maxBars = 160)
     {
         var bars = new List<Vec3[]>();
         if (!Reinforced(wall) || holes.Count == 0) return bars;
@@ -54,8 +54,9 @@ public static class Rebar
                         var depth = layers[layer];
                         Point2 At(double t) => origin + direction * t;
                         // A bar only comes out of concrete that is still there.
-                        var fromA = EdgeChunks.Backed(region, holes, At(a - 0.03));
-                        var fromB = EdgeChunks.Backed(region, holes, At(b + 0.03));
+                        bool Held(double t) => EdgeChunks.Backed(region, holes, At(t)) && (gone == null || !gone(frame.World(At(t), depth)));
+                        var fromA = Held(a - 0.03);
+                        var fromB = Held(b + 0.03);
                         if (!fromA && !fromB) continue;
                         var length = b - a;
                         if (fromA && fromB && length < 0.5 && random.NextDouble() < 0.55)

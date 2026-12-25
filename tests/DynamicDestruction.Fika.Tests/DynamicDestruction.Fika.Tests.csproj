@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The co-op packets against Fika's own reader and writer, and the event stream over a lossy link.
-       Needs the built DynamicDestruction.dll, Fika.Core.dll and the game's UnityEngine.CoreModule.dll.
+       Needs the built DynamicDestruction.dll and Fika.Core.dll.
        Exit code = number of failed checks. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -16,6 +16,6 @@
     <Compile Include="..\DynamicDestruction.Tests\TestKit.cs" />
     <Reference Include="DynamicDestruction"><HintPath>..\..\src\DynamicDestruction\bin\$(Configuration)\DynamicDestruction.dll</HintPath></Reference>
     <Reference Include="Fika.Core"><HintPath>$(FikaCore)</HintPath></Reference>
-    <Reference Include="UnityEngine.CoreModule"><HintPath>$(SptRoot)\EscapeFromTarkov_Data\Managed\UnityEngine.CoreModule.dll</HintPath></Reference>
+    <ProjectReference Include="..\UnityStub\UnityStub.csproj" />
   </ItemGroup>
 </Project>

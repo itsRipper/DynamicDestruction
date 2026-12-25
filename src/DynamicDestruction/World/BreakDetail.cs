@@ -32,7 +32,9 @@ internal sealed class BreakDetail
         for (var i = 0; i < _shapes.Length; i++) _shapes[i] = ChunkShape.Generate(i, 0.7);
     }
 
-    public void Apply(LiveWall wall, List<ConvexPolygon2> holes)
+    public bool Shows(LiveWall wall) => _walls.ContainsKey(wall);
+
+    public void Apply(LiveWall wall, List<ConvexPolygon2> holes, Func<Vec3, bool> gone)
     {
         var reinforced = _rust != null && Rebar.Reinforced(wall.Definition);
         var crumbles = wall.DebrisMaterial != null && EdgeChunks.Crumbles(wall.Definition);
@@ -40,8 +42,8 @@ internal sealed class BreakDetail
         var timer = Stopwatch.StartNew();
         var frame = wall.Frame;
         var blast = wall.LastBlast is Vector3 point ? UnityMeshes.Vec(point) : frame.World(new Point2(0, 0), -1);
-        var bars = reinforced ? Rebar.Plan(wall.Definition, holes, blast) : new List<Vec3[]>();
-        var lumps = crumbles ? EdgeChunks.Plan(wall.Definition, holes) : new List<EdgeChunk>();
+        var bars = reinforced ? Rebar.Plan(wall.Definition, holes, blast, gone) : new List<Vec3[]>();
+        var lumps = crumbles ? EdgeChunks.Plan(wall.Definition, holes, gone) : new List<EdgeChunk>();
         if (bars.Count == 0 && lumps.Count == 0)
         {
             Clear(wall);
@@ -163,10 +165,10 @@ internal sealed class BreakDetail
     private void Upload(Mesh mesh)
     {
         mesh.Clear();
-        mesh.SetVertices(_vertices);
-        mesh.SetNormals(_normals);
-        mesh.SetUVs(0, _uv);
-        mesh.SetTriangles(_triangles, 0);
+        mesh.vertices = _vertices.ToArray();
+        mesh.normals = _normals.ToArray();
+        mesh.uv = _uv.ToArray();
+        mesh.triangles = _triangles.ToArray();
         mesh.RecalculateTangents();
         mesh.RecalculateBounds();
     }

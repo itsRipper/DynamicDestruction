@@ -1,3 +1,4 @@
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
@@ -7,7 +8,7 @@ internal static class ToolPose
     // A held item keeps its loot box collider. Do not let that collider become
     // the target of its own interaction ray. Keep other blockers in depth order.
     public static bool Target(Vector3 origin, Vector3 direction, float reach, int mask, Transform? palm,
-        RaycastHit[] scratch, out RaycastHit hit)
+        Il2CppStructArray<RaycastHit> scratch, out RaycastHit hit)
     {
         if (!Physics.Raycast(origin, direction, out hit, reach, mask, QueryTriggerInteraction.Ignore)) return false;
         if (palm == null || !hit.collider.transform.IsChildOf(palm)) return true;

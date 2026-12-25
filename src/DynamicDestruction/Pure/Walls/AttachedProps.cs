@@ -51,8 +51,10 @@ public static class AttachedProps
         if (box.DepthMax - box.DepthMin > MaxDepthSpan) return PropVerdict.Keep;
         fraction = OverHoles(box, holes);
         if (fraction <= 0) return PropVerdict.Keep;
-        var (regionMin, _) = definition.RegionPolygon().Bounds();
-        if (box.VMin <= regionMin.V + GroundTolerance)
+        // A panel can start far above the floor its wall stands on.
+        var ground = definition.RegionPolygon().Bounds().Min.V;
+        foreach (var foot in definition.Ground) ground = Math.Min(ground, foot);
+        if (box.VMin <= ground + GroundTolerance)
         {
             // A door or window frame set into the wall stands on the floor but is held by the wall
             // around it: once most of that is gone, nothing holds it up.

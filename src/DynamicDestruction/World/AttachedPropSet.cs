@@ -130,7 +130,7 @@ internal sealed class AttachedPropSet
             Add(ref bounds, ref any, renderer.bounds);
         if (SceneRenderers.Stripped)
             foreach (var filter in target.GetComponentsInChildren<MeshFilter>())
-                if (!filter.TryGetComponent<Renderer>(out _) && SceneRenderers.TryGet(filter, out var kept)) Add(ref bounds, ref any, kept.Bounds);
+                if (filter.GetComponent<Renderer>() == null && SceneRenderers.TryGet(filter, out var kept)) Add(ref bounds, ref any, kept.Bounds);
         foreach (var collider in target.GetComponentsInChildren<Collider>())
             if (!collider.isTrigger && collider.enabled) Add(ref bounds, ref any, collider.bounds);
         foreach (var light in target.GetComponentsInChildren<Light>())

@@ -9,7 +9,7 @@ using DynamicDestruction.Pure.Walls;
 using Comfort.Common;
 using EFT.Ballistics;
 using UnityEngine;
-using Effects = Systems.Effects.Effects;
+using Effects = Il2CppSystems.Effects.Effects;
 
 namespace DynamicDestruction.World;
 
@@ -160,7 +160,7 @@ internal sealed class BreachEffects
         {
             if (kind == BreachEffectKind.Charge && effect.Name == "Grenade")
             {
-                effects.AddEffectEmit(effect, position, normal, null, withDecal: false, isGrenade: true);
+                effects.AddEffectEmit(effect, position, normal, -normal, null, withDecal: false, isGrenade: true);
                 _queued++;
                 return true;
             }
@@ -185,7 +185,7 @@ internal sealed class BreachEffects
                     BreachEffectKind.Torch => 0f,
                     _ => 1f
                 };
-                effects.AddEffectEmit(effect, position, normal, null, withDecal: false, volume: volume);
+                effects.AddEffectEmit(effect, position, normal, -normal, null, withDecal: false, volume: volume);
                 _queued++;
                 return true;
             }

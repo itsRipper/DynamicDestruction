@@ -123,7 +123,7 @@ public sealed class WallState
     public const double MergeSlack = 0.15;
     // Hull slack accepted to remove a thin pillar between two holes.
     public const double StripSlack = 0.6;
-    public const int MaxHoles = 12;
+    public const int MaxHoles = 20;
     // Each chunk is one more cut pass over the wall's region.
     public const int BlastChunks = 4;
     // Openings smaller than this (m²) are not cut: a sliver clipped at the region edge only weakens.
@@ -138,6 +138,7 @@ public sealed class WallState
     private List<ConvexPolygon2>? _pieces;
     private List<ConvexPolygon2>? _openings;
     private readonly ConvexPolygon2 _region;
+    private readonly (Point2 Min, Point2 Max) _bounds;
 
     // Hole pieces overlap by this much so rims on shared cell edges fall inside the neighbour and are trimmed.
     public const double PieceOverlap = 0.015;
@@ -145,9 +146,10 @@ public sealed class WallState
     public WallState(WallDefinition definition)
     {
         Definition = definition;
-        _region = definition.RegionPolygon();
+        _region = definition.CutRegionPolygon();
+        _bounds = _region.Bounds();
         Core = definition.CoreRegionPolygon();
-        Pattern = new FracturePattern(_region, definition.Damage.CellSize, FracturePattern.Seed(definition.WallId));
+        Pattern = new FracturePattern(definition.RegionPolygon(), definition.Damage.CellSize, FracturePattern.Seed(definition.WallId));
     }
 
     public WallDefinition Definition { get; }
@@ -390,7 +392,8 @@ public sealed class WallState
         var point = impact.Point;
         LastEnergy = 0;
         ContactProgress = 0;
-        if (!_region.Contains(point) || Math.Abs(impact.PlaneDistance) > 0.15)
+        // A charge on the panel beside this one lies outside it (SharedSlab.Continue).
+        if (!impact.Source.Placed() && !_region.Contains(point) || Math.Abs(impact.PlaneDistance) > 0.15)
         {
             LastOutcome = ImpactOutcome.Missed;
             return false;
@@ -457,6 +460,36 @@ public sealed class WallState
         return true;
     }
 
+    public static (double Width, double Height) PlacedSize(WallDefinition wall, ImpactSource source)
+    {
+        var width = source == ImpactSource.Pack ? 1.02 : 0.60;
+        return (width, Vertical(wall) ? 1.18 : width);
+    }
+
+    // A charge set low on a wall opens it down to the floor. On a panel that only continues the hole the centre is final.
+    public static Point2 PlacedCentre(WallDefinition wall, ConvexPolygon2 core, Point2 point)
+    {
+        var floor = wall.GroundAt(point.U);
+        return Vertical(wall) && wall.Damage.SnapToFloor && point.V - floor <= 1.8 && core.Contains(point) ? new Point2(point.U, floor + 1.04) : point;
+    }
+
+    private static bool Vertical(WallDefinition wall) => Math.Abs(wall.Normal[1]) < 0.1;
+
+    // Panels sharing a charge's hole must draw the same outline, whatever their ids and the directions of their axes.
+    private (ulong Seed, double FlipU, double FlipV) PlacedShape(Point2 centre)
+    {
+        var frame = Definition.Frame();
+        var at = frame.World(centre, 0);
+        at -= frame.Normal * at.Dot(frame.Normal);
+        static long Step(double x) => (long)Math.Round(x * 20);
+        static double Sign(Vec3 axis)
+        {
+            var main = Math.Abs(axis.X) >= Math.Abs(axis.Y) && Math.Abs(axis.X) >= Math.Abs(axis.Z) ? axis.X : Math.Abs(axis.Y) >= Math.Abs(axis.Z) ? axis.Y : axis.Z;
+            return main < 0 ? -1 : 1;
+        }
+        return (DamagePolygon.Seed(Step(at.X) + "/" + Step(at.Y) + "/" + Step(at.Z), 0), Sign(frame.U), Sign(frame.V));
+    }
+
     // One cohesive aperture per exposed panel. Keep the footprint inside the physical
     // core. The wider discovery region is only for locating mesh users and overlap.
     private bool BlastOpening(WallImpact impact, double energy)
@@ -466,15 +499,14 @@ public sealed class WallState
         var ratio = energy / damage.OpenEnergy;
         var radius = Math.Min(damage.MaxHoleRadius, damage.HoleRadius * Math.Sqrt(ratio) * 0.78);
         radius = Math.Min(radius, Definition.VolumeCut ? 0.72 : impact.Source == ImpactSource.Rocket ? 1.55 : 1.05);
-        var vertical = Math.Abs(Definition.Normal[1]) < 0.1;
+        var vertical = Vertical(Definition);
         var planted = impact.Source.Placed();
-        var width = planted ? (impact.Source == ImpactSource.Pack ? 1.02 : 0.60) : radius;
-        var height = planted && vertical ? 1.18 : width;
+        var (width, height) = planted ? PlacedSize(Definition, impact.Source) : (radius, radius);
         var floor = Core.Bounds().Min.V;
-        if (vertical && damage.SnapToFloor && centre.V - floor <= (planted ? 1.8 : height * 1.15))
-            centre = new Point2(centre.U, floor + (planted ? 1.04 : Math.Max(0, centre.V - floor)));
+        if (planted) centre = PlacedCentre(Definition, Core, centre);
+        else if (vertical && damage.SnapToFloor && centre.V < floor) centre = new Point2(centre.U, floor);
         // A smaller uneven core plus broken chunks: a blast tears the edge, it does not trace a circle.
-        var seed = DamagePolygon.Seed(Definition.WallId, impact.Sequence);
+        var (seed, flipU, flipV) = planted ? PlacedShape(centre) : (DamagePolygon.Seed(Definition.WallId, impact.Sequence), 1, 1);
         var points = DamagePolygon.Points(centre, width * 0.82, 16, 0.16, seed);
         var chunks = DamagePolygon.Chunks(centre, width * 0.82, BlastChunks, seed);
         if (vertical && planted)
@@ -489,26 +521,56 @@ public sealed class WallState
             }
             Stretch(points);
             foreach (var chunk in chunks) Stretch(chunk);
-            // Guarantee a walkable centre, then tear the jambs and lintel: without the bites the hull's sides are straight and
-            // the breach reads as a clean door.
+            // Down to the floor: guarantee a walkable centre, then tear the jambs and lintel. Without the bites the hull's sides
+            // are straight and the breach reads as a clean door.
+            var standing = damage.SnapToFloor ? centre.V - Definition.GroundAt(centre.U) < 1.1 : centre.V - _bounds.Min.V < 1.3;
             var state = seed ^ 0x5DEECE66DUL;
             foreach (var side in new[] { -1, 1 })
             {
-                points.Add(centre + new Point2(width * side * 0.78, -1.12));
-                points.Add(centre + new Point2(width * side * 0.74, 1.06));
+                if (standing)
+                {
+                    points.Add(centre + new Point2(width * side * 0.78, -1.12));
+                    points.Add(centre + new Point2(width * side * 0.74, 1.0 + 0.14 * Unit(ref state)));
+                }
                 foreach (var level in new[] { -0.72, -0.05, 0.62 })
                 {
                     var bite = centre + new Point2(width * side * (0.76 + 0.12 * Unit(ref state)), level + 0.25 * (Unit(ref state) - 0.5));
                     chunks.Add(DamagePolygon.Points(bite, 0.15 + 0.13 * Unit(ref state), 6, 0.35, state));
                 }
             }
+            if (standing) points.Add(centre + new Point2(width * (Unit(ref state) - 0.5), 1.2 + 0.14 * Unit(ref state)));
             chunks.Add(DamagePolygon.Points(centre + new Point2(0.3 * (Unit(ref state) - 0.5), 1.02), 0.24 + 0.1 * Unit(ref state), 7, 0.3, state));
         }
-        var cut = ConvexPolygon2.Hull(points)?.Intersect(_region);
+        if (flipU < 0 || flipV < 0)
+        {
+            void Flip(List<Point2> list)
+            {
+                for (var i = 0; i < list.Count; i++)
+                    list[i] = centre + new Point2((list[i].U - centre.U) * flipU, (list[i].V - centre.V) * flipV);
+            }
+            Flip(points);
+            foreach (var chunk in chunks) Flip(chunk);
+        }
+        var cut = ReachOpenings(ConvexPolygon2.Hull(points))?.Intersect(_region);
         if (cut == null || cut.Area < 0.002 || Covered(cut))
         {
             LastOutcome = ImpactOutcome.AlreadyOpen;
             return false;
+        }
+        var teeth = Teeth(ref cut, seed);
+        if (Definition.Doors.Count > 0)
+        {
+            var parts = AroundDoors(cut);
+            if (parts.Count == 0)
+            {
+                LastOutcome = ImpactOutcome.AlreadyOpen;
+                return false;
+            }
+            parts.Sort((a, b) => b.Area.CompareTo(a.Area));
+            cut = parts[0];
+            parts.RemoveAt(0);
+            foreach (var tooth in teeth) parts.AddRange(AroundDoors(tooth));
+            teeth = parts;
         }
         var grew = false;
         // Only coalesce genuinely overlapping blasts if the hull would add very
@@ -529,12 +591,19 @@ public sealed class WallState
         _blastCuts.RemoveWhere(h => !_holes.Contains(h));
         _blastCuts.Add(cut);
         _holes.Add(cut);
+        var rough = seed ^ 0x3C6EF372UL;
         foreach (var chunk in chunks)
         {
-            var piece = ConvexPolygon2.Hull(chunk)?.Intersect(_region);
-            if (piece == null || piece.Area < 0.004 || Covered(piece)) continue;
-            _holes.Add(piece);
+            var piece = ConvexPolygon2.Hull(chunk)?.Intersect(Definition.CutRegionPolygon(Ragged * (0.2 + 0.7 * Unit(ref rough))));
+            if (piece == null) continue;
+            var ragged = Teeth(ref piece, rough + (ulong)_holes.Count);
+            ragged.Add(piece);
+            foreach (var tooth in ragged)
+                foreach (var part in AroundDoors(tooth))
+                    if (part.Area >= 0.004 && !Covered(part)) _holes.Add(part);
         }
+        foreach (var tooth in teeth)
+            if (!Covered(tooth)) _holes.Add(tooth);
         _run.Clear();
         ReleaseLoose();
         while (_holes.Count > MaxHoles) MergeClosest();
@@ -545,6 +614,91 @@ public sealed class WallState
     }
 
     private readonly HashSet<ConvexPolygon2> _blastCuts = new();
+
+    // How far before other structure a blast stops, on average half of it.
+    private const double Ragged = 0.24;
+    // Wall thinner than this between a blast and a window or doorway goes with it.
+    private const double MinPost = 0.25;
+
+    private ConvexPolygon2? ReachOpenings(ConvexPolygon2? outline)
+    {
+        if (outline == null) return null;
+        var points = new List<Point2>(outline.Points);
+        for (var side = 0; side < 4; side++)
+        {
+            if (Definition.Edge(side) != PanelEdge.Open) continue;
+            foreach (var p in outline.Points)
+            {
+                var gap = side switch { 0 => p.U - _bounds.Min.U, 1 => _bounds.Max.U - p.U, 2 => p.V - _bounds.Min.V, _ => _bounds.Max.V - p.V };
+                if (gap <= 0 || gap >= MinPost) continue;
+                points.Add(side switch { 0 => new Point2(_bounds.Min.U, p.V), 1 => new Point2(_bounds.Max.U, p.V),
+                    2 => new Point2(p.U, _bounds.Min.V), _ => new Point2(p.U, _bounds.Max.V) });
+            }
+        }
+        return ConvexPolygon2.Hull(points);
+    }
+
+    private List<ConvexPolygon2> AroundDoors(ConvexPolygon2 piece)
+    {
+        var parts = new List<ConvexPolygon2> { piece };
+        foreach (var door in Definition.Doors)
+        {
+            var (left, bottom, right, top) = (door[0], door[1], door[2], door[3]);
+            var next = new List<ConvexPolygon2>();
+            foreach (var part in parts)
+            {
+                var (min, max) = part.Bounds();
+                if (min.U >= right || max.U <= left || min.V >= top || max.V <= bottom) { next.Add(part); continue; }
+                void Keep(double u0, double u1, double v0, double v1)
+                {
+                    if (u1 - u0 > 1e-6 && v1 - v0 > 1e-6 && part.Intersect(ConvexPolygon2.Rectangle(u0, u1, v0, v1)) is { } rest) next.Add(rest);
+                }
+                Keep(min.U - 1, left, min.V - 1, max.V + 1);
+                Keep(right, max.U + 1, min.V - 1, max.V + 1);
+                Keep(Math.Max(left, min.U - 1), Math.Min(right, max.U + 1), top, max.V + 1);
+                Keep(Math.Max(left, min.U - 1), Math.Min(right, max.U + 1), min.V - 1, bottom);
+            }
+            parts = next;
+        }
+        return parts;
+    }
+
+    // Where the outline runs into other structure it is pulled back and notched: clipped at the panel's border it would
+    // leave a sawn edge.
+    private List<ConvexPolygon2> Teeth(ref ConvexPolygon2 cut, ulong seed)
+    {
+        var teeth = new List<ConvexPolygon2>();
+        var back = Definition.CutRegionPolygon(Ragged);
+        var (min, max) = back.Bounds();
+        var core = cut.Intersect(back);
+        if (core == null || core.Area < 0.3 * cut.Area) return teeth;
+        var state = seed ^ 0x9B05688CUL;
+        for (var side = 0; side < 4; side++)
+        {
+            if (Definition.Edge(side) != PanelEdge.Rough) continue;
+            var beyond = ConvexPolygon2.Rectangle(side == 1 ? max.U : _bounds.Min.U, side == 0 ? min.U : _bounds.Max.U,
+                side == 3 ? max.V : _bounds.Min.V, side == 2 ? min.V : _bounds.Max.V).Intersect(cut);
+            if (beyond == null) continue;
+            var (lo, hi) = beyond.Bounds();
+            var along = side < 2;
+            var (from, to) = along ? (lo.V, hi.V) : (lo.U, hi.U);
+            var line = side switch { 0 => min.U, 1 => max.U, 2 => min.V, _ => max.V };
+            var outward = side % 2 == 0 ? -1 : 1;
+            for (var at = from; at < to;)
+            {
+                var wide = 0.2 + 0.3 * Unit(ref state);
+                var peak = at + wide * (0.25 + 0.5 * Unit(ref state));
+                var high = Ragged * (0.25 + 0.7 * Unit(ref state));
+                Point2 P(double s, double h) => along ? new Point2(line + outward * h, s) : new Point2(s, line + outward * h);
+                var tooth = ConvexPolygon2.Hull(new[] { P(at, -0.06), P(at + wide, -0.06), P(at + wide, high * 0.3 * Unit(ref state)), P(peak, high),
+                    P(at, high * 0.3 * Unit(ref state)) })?.Intersect(cut);
+                if (tooth != null && tooth.Area >= 0.004) teeth.Add(tooth);
+                at += wide * 0.95;
+            }
+        }
+        if (teeth.Count > 0) cut = core;
+        return teeth;
+    }
 
     private bool Fracture(Point2 point, List<FractureCell> breaking)
     {
@@ -858,7 +1012,7 @@ public sealed class WallState
         return new Point2(min.U + (i - 0.5) * _step, min.V + (j - 0.5) * _step);
     }
 
-    private const byte Outside = 0, Open = 1, Solid = 2, Held = 3, HeldEdge = 4;
+    private const byte Outside = 0, Open = 1, Solid = 2, Held = 3, HeldEdge = 4, Air = 5, Beyond = 6;
 
     // Material no longer joined to the panel's edge, or held only by a sliver of a cell or two, falls out: a ring traced
     // by the torch drops its centre, an island left between blast chunks drops.
@@ -875,7 +1029,18 @@ public sealed class WallState
             _regionCells = new byte[_nu * _nv];
             for (var j = 0; j < _nv; j++)
                 for (var i = 0; i < _nu; i++)
-                    _regionCells[j * _nu + i] = _region.Contains(CellCentre(i, j)) ? Solid : Outside;
+                {
+                    var p = CellCentre(i, j);
+                    // A door frame stays and holds what rests on it.
+                    var door = Definition.Doors.Exists(d => p.U > d[0] && p.U < d[2] && p.V > d[1] && p.V < d[3]);
+                    _regionCells[j * _nu + i] = _region.Contains(p) ? door ? Outside : Solid :
+                        Definition.Edge(p.U < min.U ? 0 : p.U > max.U ? 1 : p.V < min.V ? 2 : 3) switch
+                        {
+                            PanelEdge.Open => Air,
+                            PanelEdge.Rough => Beyond,
+                            _ => Outside,
+                        };
+                }
             _cells = new byte[_regionCells.Length];
             _queue = new int[_regionCells.Length];
             _labels = new int[_regionCells.Length];
@@ -910,8 +1075,9 @@ public sealed class WallState
             for (var i = lowI - 1; i <= highI + 1; i++)
             {
                 var c = j * _nu + i;
-                distance[c] = cells[c] == Open ? 0 : int.MaxValue;
-                if (cells[c] == Open) queue[tail++] = c;
+                var empty = cells[c] == Open || cells[c] == Air;
+                distance[c] = empty ? 0 : int.MaxValue;
+                if (empty) queue[tail++] = c;
             }
         for (var head = 0; head < tail; head++)
         {
@@ -929,7 +1095,15 @@ public sealed class WallState
             for (var i = lowI; i <= highI; i++)
             {
                 var c = j * _nu + i;
-                if (cells[c] != Solid || distance[c] < neck) continue;
+                if (cells[c] != Solid) continue;
+                // The wall goes on past this side: the teeth between a hole and it stay on, however short.
+                if (cells[c - 1] == Beyond || cells[c + 1] == Beyond || cells[c - _nu] == Beyond || cells[c + _nu] == Beyond)
+                {
+                    cells[c] = Held;
+                    queue[tail++] = c;
+                    continue;
+                }
+                if (distance[c] < neck || distance[c] == 1 && (cells[c - 1] == Air || cells[c + 1] == Air || cells[c - _nu] == Air || cells[c + _nu] == Air)) continue;
                 // Past the box the wall is whole and joined to the region edge. Masonry, plaster
                 // and wood bear on the floor and the walls beside them, not on the ceiling.
                 var bearing = i == lowI || i == highI || j == lowJ || (j == highJ && (rigid || !upright)) ||
@@ -989,10 +1163,11 @@ public sealed class WallState
         {
             // Torch strokes and small chunks along the freed edge are redundant cuts (a ring of 40 strokes cost 650 ms per
             // rebuild). A stroke reaches a kerf width past the freed edge; reclosing that outer half of the kerf is invisible.
+            // A scrap smaller than the stroke freed between two passes does not own it: absorbing it erased the cut.
             var kerf = piece.Grown(0.12);
             var reach = piece.Grown(0.05);
             for (var index = _holes.Count - 1; index >= 0; index--)
-                if (Within(_holes[index], _strokes.Contains(_holes[index]) ? kerf : reach))
+                if (Within(_holes[index], _strokes.Contains(_holes[index]) && piece.Area >= _holes[index].Area ? kerf : reach))
                 {
                     _strokes.Remove(_holes[index]);
                     _holes.RemoveAt(index);
@@ -1014,7 +1189,7 @@ public sealed class WallState
             var j1 = Math.Min(_nv - 1, (int)Math.Ceiling((pMax.V - min.V) / _step + 0.5));
             for (var j = j0; j <= j1; j++)
                 for (var i = i0; i <= i1; i++)
-                    if (cells[j * _nu + i] != Outside && polygon.Contains(CellCentre(i, j)))
+                    if (cells[j * _nu + i] is not (Outside or Air or Beyond) && polygon.Contains(CellCentre(i, j)))
                     {
                         cells[j * _nu + i] = Open;
                         lowI = Math.Min(lowI, i);
@@ -1089,7 +1264,7 @@ public sealed class WallState
             for (var i = i0; i <= i1; i++)
             {
                 var c = j * _nu + i;
-                if (_cells![c] >= Solid && _labels![c] != label && hull.Contains(CellCentre(i, j), -1e-9)) return true;
+                if (_cells![c] is Solid or Held or HeldEdge && _labels![c] != label && hull.Contains(CellCentre(i, j), -1e-9)) return true;
             }
         return false;
     }
@@ -1104,14 +1279,15 @@ public sealed class WallState
     }
 
     // Every kerf stroke is a hole the cutter clips each part against: a long curved cut of 40+ strokes grew a 316-triangle
-    // gate to 5k triangles and a 400 ms swap. Neighbouring strokes whose hull barely overreaches the two kerfs become one
-    // hole; the cut keeps its shape.
+    // gate to 5k triangles and a 400 ms swap. Neighbouring strokes become one hole while their hull stays within a few
+    // millimetres of the two kerfs. A limit relative to the strokes' area compounded fold after fold into blobs several
+    // kerfs wide that ate fence cloth and left braces hanging.
     private void FoldStrokes()
     {
-        while (_strokes.Count > 8)
+        while (true)
         {
             var best = -1;
-            var bestExcess = 1.3;
+            var bestOverreach = _strokes.Count > 16 ? 0.03 : 0.016;
             ConvexPolygon2? bestHull = null;
             // The newest stroke stays: the next tick may still extend it in place (Straight).
             for (var a = 0; a + 2 < _holes.Count; a++)
@@ -1119,10 +1295,10 @@ public sealed class WallState
                 if (!_strokes.Contains(_holes[a]) || !_strokes.Contains(_holes[a + 1])) continue;
                 var hull = Hull(_holes[a], _holes[a + 1])?.Intersect(_region);
                 if (hull == null) continue;
-                var excess = hull.Area / (_holes[a].Area + _holes[a + 1].Area);
-                if (excess >= bestExcess) continue;
+                var overreach = Overreach(hull, _holes[a], _holes[a + 1]);
+                if (overreach >= bestOverreach) continue;
                 best = a;
-                bestExcess = excess;
+                bestOverreach = overreach;
                 bestHull = hull;
             }
             if (bestHull == null) return;
@@ -1134,6 +1310,26 @@ public sealed class WallState
         }
     }
 
+    // How far the hull reaches past both strokes, sampled along its outline: the fill is widest on a bridging edge.
+    private static double Overreach(ConvexPolygon2 hull, ConvexPolygon2 a, ConvexPolygon2 b)
+    {
+        const int samples = 8;
+        var worst = 0.0;
+        for (var edge = 0; edge < hull.Count; edge++)
+        {
+            var from = hull[edge];
+            var along = hull[(edge + 1) % hull.Count] - from;
+            for (var step = 1; step < samples; step++)
+            {
+                var p = from + along * (step / (double)samples);
+                var distance = Math.Min(a.Contains(p) ? 0 : a.DistanceToOutline(p), b.Contains(p) ? 0 : b.DistanceToOutline(p));
+                worst = Math.Max(worst, distance);
+            }
+        }
+        return worst;
+    }
+
+    // The two pieces whose common hull takes the least wall with it.
     private void MergeClosest()
     {
         int bestA = 0, bestB = 1;
@@ -1141,9 +1337,12 @@ public sealed class WallState
         for (var a = 0; a < _holes.Count; a++)
             for (var b = a + 1; b < _holes.Count; b++)
             {
-                var distance = (Centre(_holes[a]) - Centre(_holes[b])).Length;
-                if (distance >= best) continue;
-                best = distance;
+                if (Hull(_holes[a], _holes[b]) is not { } joined) continue;
+                var added = joined.Area - _holes[a].Area - _holes[b].Area + (_holes[a].Intersect(_holes[b])?.Area ?? 0);
+                foreach (var door in Definition.Doors)
+                    if (joined.Intersect(ConvexPolygon2.Rectangle(door[0], door[2], door[1], door[3])) is { Area: > 1e-4 }) added += 100;
+                if (added >= best) continue;
+                best = added;
                 bestA = a;
                 bestB = b;
             }
@@ -1169,7 +1368,7 @@ public sealed class WallState
         for (var edge = 0; edge < _region.Count; edge++)
         {
             var outward = _region.Outward(edge);
-            if (Math.Abs(outward.V) < 0.7) continue;
+            if (Math.Abs(outward.V) < 0.7 || Definition.Edge(outward.V < 0 ? 2 : 3) == PanelEdge.Rough) continue;
             var gap = double.MaxValue;
             for (var index = 0; index < outline.Count; index++) gap = Math.Min(gap, -_region.Signed(edge, outline[index]));
             if (gap <= 1e-6 || gap >= strip) continue;

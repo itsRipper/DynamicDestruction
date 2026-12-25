@@ -11,6 +11,7 @@ internal static class DebrisTests
 {
     public static void Run()
     {
+        TorchJet();
         var wall = DamageTests.TestWall();
         var frame = wall.Frame();
         var profile = DebrisProfile.For(DebrisMaterial.Concrete);
@@ -217,5 +218,26 @@ internal static class DebrisTests
             if (!open) return false;
         }
         return true;
+    }
+
+    private static void TorchJet()
+    {
+        var jet = new FlameJet();
+        var (reach, wide, most) = (0.0, 0.0, 0);
+        for (var frame = 0; frame < 600; frame++)
+        {
+            jet.Step(1 / 60.0, burning: true);
+            most = System.Math.Max(most, jet.Count);
+            for (var index = 0; index < jet.Count; index++)
+            {
+                var at = jet[index].Position;
+                reach = System.Math.Max(reach, at.Z);
+                wide = System.Math.Max(wide, System.Math.Sqrt(at.X * at.X + at.Y * at.Y));
+            }
+        }
+        Check(most is > 5 and <= FlameJet.Capacity && reach is > 0.05 and < 0.097 && wide < 0.009,
+            $"torch: a short narrow jet along +Z ({most} particles, {reach:0.000} m long, {wide:0.0000} m wide)");
+        for (var frame = 0; frame < 4; frame++) jet.Step(1 / 60.0, burning: false);
+        Check(jet.Count == 0, "torch: the jet dies out when the trigger is released");
     }
 }

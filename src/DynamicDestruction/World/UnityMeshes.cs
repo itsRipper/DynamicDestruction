@@ -36,7 +36,9 @@ internal static class UnityMeshes
                 attributes.Add(new Pure.Geometry.VertexAttribute((VertexSlot)(int)descriptor.attribute, (VertexFormat)(int)descriptor.format,
                     descriptor.dimension, descriptor.stream, mesh.GetVertexAttributeOffset(descriptor.attribute)));
             Layout = attributes.Count > 0 ? new VertexLayout(attributes) : null;
-            Bounds = mesh.bounds;
+            var bounds = mesh.bounds;
+            Center = Vec(bounds.center);
+            Extents = Vec(bounds.extents);
         }
 
         public string Name { get; }
@@ -44,7 +46,9 @@ internal static class UnityMeshes
         public int SubMeshCount { get; }
         public int[] IndexCounts { get; }
         public VertexLayout? Layout { get; }
-        public Bounds Bounds { get; }
+        // Managed copies: workers compare fingerprints and must not call into the game.
+        public Vec3 Center { get; }
+        public Vec3 Extents { get; }
 
         public string? Mismatch(MeshData data)
         {
@@ -54,13 +58,14 @@ internal static class UnityMeshes
                 if (data.SubMeshes[index].Count != IndexCounts[index]) return "subMesh " + index + " indices " + data.SubMeshes[index].Count + " vs live " + IndexCounts[index];
             if (Layout == null || !Layout.SameAs(data.Layout)) return "layout " + data.Layout + " vs live " + (Layout?.ToString() ?? "none");
             // Positions: the live bounds must contain the file's positions (cheap sanity check, 1 cm).
-            var min = Bounds.min - Vector3.one * 0.01f;
-            var max = Bounds.max + Vector3.one * 0.01f;
+            var margin = new Vec3(0.01, 0.01, 0.01);
+            var min = Center - Extents - margin;
+            var max = Center + Extents + margin;
             for (var vertex = 0; vertex < data.VertexCount; vertex += Math.Max(1, data.VertexCount / 64))
             {
                 var p = data.Position(vertex);
-                if (p.X < min.x || p.Y < min.y || p.Z < min.z || p.X > max.x || p.Y > max.y || p.Z > max.z)
-                    return "position " + vertex + " (" + p + ") outside live bounds " + Bounds;
+                if (p.X < min.X || p.Y < min.Y || p.Z < min.Z || p.X > max.X || p.Y > max.Y || p.Z > max.Z)
+                    return "position " + vertex + " (" + p + ") outside live bounds " + Center + " +- " + Extents;
             }
             return null;
         }
@@ -73,7 +78,8 @@ internal static class UnityMeshes
         }
     }
 
-    public static Mesh Build(MeshData data, string name)
+    // Mesh.Set*BufferData<T>(T[]) is not compiled into the game; the pointer overloads behind it are.
+    public static unsafe Mesh Build(MeshData data, string name)
     {
         var mesh = new Mesh { name = name };
         var descriptors = new VertexAttributeDescriptor[data.Layout.Attributes.Count];
@@ -87,7 +93,7 @@ internal static class UnityMeshes
         for (var stream = 0; stream < data.Layout.StreamCount; stream++)
         {
             var bytes = data.StreamBytes(stream);
-            mesh.SetVertexBufferData(bytes, 0, 0, bytes.Length, stream, QuietFlags);
+            fixed (byte* first = bytes) mesh.InternalSetVertexBufferData(stream, (IntPtr)first, 0, 0, bytes.Length, sizeof(byte), QuietFlags);
         }
 
         var total = 0;
@@ -99,20 +105,23 @@ internal static class UnityMeshes
             var indices = new int[total];
             var at = 0;
             foreach (var subMesh in data.SubMeshes) foreach (var index in subMesh) indices[at++] = index;
-            mesh.SetIndexBufferData(indices, 0, 0, total, QuietFlags);
+            fixed (int* first = indices) mesh.InternalSetIndexBufferData((IntPtr)first, 0, 0, total, sizeof(int), QuietFlags);
         }
         else
         {
             var indices = new ushort[total];
             var at = 0;
             foreach (var subMesh in data.SubMeshes) foreach (var index in subMesh) indices[at++] = (ushort)index;
-            mesh.SetIndexBufferData(indices, 0, 0, total, QuietFlags);
+            fixed (ushort* first = indices) mesh.InternalSetIndexBufferData((IntPtr)first, 0, 0, total, sizeof(ushort), QuietFlags);
         }
         mesh.subMeshCount = data.SubMeshes.Count;
         var start = 0;
+        // Without DontRecalculateBounds Unity also fills in the vertex range. With an empty range dynamic batching, which
+        // SPT 5.0 has on, draws nothing.
+        const MeshUpdateFlags rangeFlags = QuietFlags & ~MeshUpdateFlags.DontRecalculateBounds;
         for (var index = 0; index < data.SubMeshes.Count; index++)
         {
-            mesh.SetSubMesh(index, new SubMeshDescriptor(start, data.SubMeshes[index].Count, MeshTopology.Triangles), QuietFlags);
+            mesh.SetSubMesh(index, new SubMeshDescriptor(start, data.SubMeshes[index].Count, MeshTopology.Triangles), rangeFlags);
             start += data.SubMeshes[index].Count;
         }
         mesh.RecalculateBounds();

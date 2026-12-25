@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using DynamicDestruction.Pure.Geometry;
+using DynamicDestruction.Pure.Walls;
 
 namespace DynamicDestruction.Pure.Discovery;
 
@@ -28,8 +29,12 @@ public enum SlabKind
 public sealed class SlabCandidate
 {
     public SlabCandidate(SlabKind kind, WallFrame frame, double thickness, ConvexPolygon2 region, List<string> frontShells, List<string> backShells, List<string> innerShells, double? split, int component,
-        ConvexPolygon2? core = null)
+        ConvexPolygon2? core = null, PanelEdge[]? edges = null, double[]? ground = null, List<double[]>? doors = null, Point2? anchor = null)
     {
+        Anchor = anchor ?? region.Bounds().Min;
+        Edges = edges ?? Array.Empty<PanelEdge>();
+        Ground = ground ?? Array.Empty<double>();
+        Doors = doors ?? new List<double[]>();
         Core = core ?? region;
         Kind = kind;
         Frame = frame;
@@ -58,6 +63,12 @@ public sealed class SlabCandidate
     public int Component { get; }
     public double Area => Region.Area;
     public ConvexPolygon2 Core { get; }
+    public PanelEdge[] Edges { get; }
+    // Lower end of the slab's material under each cell column of the core (walls).
+    public double[] Ground { get; }
+    public List<double[]> Doors { get; }
+    // The corner the panel is named after.
+    public Point2 Anchor { get; }
 }
 
 public sealed class DiscoveryStats
@@ -96,6 +107,8 @@ public sealed class DiscoveryOptions
     public double MinPanelWidth { get; set; } = 1.0;
     public double MinPanelHeight { get; set; } = 1.0;
     public double MinPanelArea { get; set; } = 2.0;
+    public double MinPierWidth { get; set; } = 0.6;
+    public double MinPierArea { get; set; } = 0.7;
     // Panels are inset by this from the sampled coverage (cell centres are up to half a cell inside).
     public double Inset { get; set; } = 0.1;
     // Panels reach this far into neighbouring panels of the same slab (m), so holes at a shared border merge.
@@ -247,7 +260,7 @@ public static class SlabDiscovery
             foreach (var cells in components)
             {
                 component++;
-                Panels(direction, cells, shells, options, component, result);
+                Panels(direction, solids, cells, shells, options, component, result);
             }
             stats.PanelMs += timer.Elapsed.TotalMilliseconds;
         }
@@ -562,7 +575,7 @@ public static class SlabDiscovery
         return result;
     }
 
-    private static void Panels(Direction direction, List<(long Key, Solid Solid)> cells, List<string> shells, DiscoveryOptions options, int component, List<SlabCandidate> result)
+    private static void Panels(Direction direction, Dictionary<long, List<Solid>> solids, List<(long Key, Solid Solid)> cells, List<string> shells, DiscoveryOptions options, int component, List<SlabCandidate> result)
     {
         var minCells = (int)Math.Ceiling(options.MinPanelArea / (options.Cell * options.Cell));
         if (cells.Count < minCells) return;
@@ -582,10 +595,20 @@ public static class SlabDiscovery
         var minWidth = (int)Math.Ceiling(options.MinPanelWidth / options.Cell - 1e-9);
         var minHeight = (int)Math.Ceiling(options.MinPanelHeight / options.Cell - 1e-9);
         var cover = new RectangleCover(byKey.Keys);
+        var piers = false;
         while (true)
         {
             var rectangle = cover.Next(minWidth, minHeight, minCells);
-            if (rectangle == null) break;
+            if (rectangle == null)
+            {
+                // What is left of a wall between windows: no contact patch can replace it where its two faces are different colliders.
+                var narrow = (int)Math.Ceiling(options.MinPierWidth / options.Cell - 1e-9);
+                if (piers || direction.Kind != SlabKind.Wall) break;
+                piers = true;
+                minWidth = minHeight = narrow;
+                minCells = Math.Min(minCells, (int)Math.Ceiling(options.MinPierArea / (options.Cell * options.Cell)));
+                continue;
+            }
             var (i0, j0, i1, j1) = rectangle.Value;
             var frontShells = new SortedSet<string>(StringComparer.Ordinal);
             var backShells = new SortedSet<string>(StringComparer.Ordinal);
@@ -604,21 +627,132 @@ public static class SlabDiscovery
                     splits++;
                 }
             var cell = options.Cell;
+            // A door leaf stands in the opening. A thin slab (fence, sheet metal) is not its own leaf.
+            bool Leaf(int i, int j)
+            {
+                if (direction.Kind == SlabKind.Wall && !byKey.ContainsKey(Key(i, j)) && solids.TryGetValue(Key(i, j), out var others))
+                    foreach (var other in others)
+                        if (other.Back - other.Front <= LeafThickness && other.Back > front && other.Front < back) return true;
+                return false;
+            }
             // Reach into neighbouring panels of the same slab: holes near a shared border then overlap
             // and merge in one shared rebuild (rims inside the other hole are trimmed), instead of being
             // clipped on both sides of the border, which would leave a sheet of rims across the opening.
             var reach = (int)Math.Round(options.PanelOverlap / cell);
-            var left = Extend(byKey, reach, e => (i0 - e, j0, i0 - e, j1));
-            var right = Extend(byKey, reach, e => (i1 + e, j0, i1 + e, j1));
-            var down = Extend(byKey, reach, e => (i0, j0 - e, i1, j0 - e));
-            var up = Extend(byKey, reach, e => (i0, j1 + e, i1, j1 + e));
+            // A slab that ends just past the overlap is followed to its end, so panels meeting there break off alike.
+            // Floors keep their extent: it decides which of them are protected.
+            var past = direction.Kind == SlabKind.Wall ? 2 : 0;
+            int Side(Func<int, (int I0, int J0, int I1, int J1)> strip, out bool goesOn)
+            {
+                var cells = Extend(byKey, reach + past, strip);
+                goesOn = cells >= reach + past;
+                return goesOn ? reach : cells;
+            }
+            var left = Side(e => (i0 - e, j0, i0 - e, j1), out var leftOn);
+            var right = Side(e => (i1 + e, j0, i1 + e, j1), out var rightOn);
+            var down = Side(e => (i0, j0 - e, i1, j0 - e), out var downOn);
+            var up = Side(e => (i0, j1 + e, i1, j1 + e), out var upOn);
             var inset = options.Inset;
-            var region = ConvexPolygon2.Rectangle((i0 - left) * cell + (left > 0 ? 0 : inset), (i1 + 1 + right) * cell - (right > 0 ? 0 : inset),
-                (j0 - down) * cell + (down > 0 ? 0 : inset), (j1 + 1 + up) * cell - (up > 0 ? 0 : inset));
+            var named = new Point2((i0 - Math.Min(left, reach)) * cell + (left > 0 ? 0 : inset), (j0 - Math.Min(down, reach)) * cell + (down > 0 ? 0 : inset));
+            bool Passage(int i, int j)
+            {
+                var key = Key(i, j);
+                if (direction.Cells.TryGetValue(key, out var hits))
+                    foreach (var hit in hits)
+                        if (hit.Depth > front - options.PlaneTolerance && hit.Depth < back + options.PlaneTolerance) return false;
+                return true;
+            }
+            var edges = new[]
+            {
+                leftOn ? PanelEdge.Plain : Edge(byKey, cell, left, j0, j1, (e, at) => (i0 - e, at), Passage, Leaf),
+                rightOn ? PanelEdge.Plain : Edge(byKey, cell, right, j0, j1, (e, at) => (i1 + e, at), Passage, Leaf),
+                downOn ? PanelEdge.Plain : Edge(byKey, cell, down, i0, i1, (e, at) => (at, j0 - e), Passage, Leaf),
+                upOn ? PanelEdge.Plain : Edge(byKey, cell, up, i0, i1, (e, at) => (at, j1 + e), Passage, Leaf),
+            };
+            if (piers && !(edges[0] == PanelEdge.Open && edges[1] == PanelEdge.Open)) continue;
+            double Inset(int extended, bool goesOn, PanelEdge edge) => extended > 0 && (goesOn || edge == PanelEdge.Open || direction.Kind == SlabKind.Floor) ? 0 : inset;
+            var region = ConvexPolygon2.Rectangle((i0 - left) * cell + Inset(left, leftOn, edges[0]), (i1 + 1 + right) * cell - Inset(right, rightOn, edges[1]),
+                (j0 - down) * cell + Inset(down, downOn, edges[2]), (j1 + 1 + up) * cell - Inset(up, upOn, edges[3]));
+            var ground = Array.Empty<double>();
+            if (direction.Kind == SlabKind.Wall)
+            {
+                ground = new double[i1 - i0 + 1];
+                for (var i = i0; i <= i1; i++)
+                {
+                    var j = j0;
+                    while (byKey.ContainsKey(Key(i, j - 1))) j--;
+                    ground[i - i0] = j * cell + inset;
+                    if (j <= j0 - down && edges[2] == PanelEdge.Rough) edges[2] = PanelEdge.Plain; // the foot of the wall
+                }
+            }
             result.Add(new SlabCandidate(direction.Kind, frame, back - front, region, new List<string>(frontShells), new List<string>(backShells),
                 new List<string>(innerShells), splits > 0 ? split / splits : (double?)null, component,
-                ConvexPolygon2.Rectangle(i0 * cell + inset, (i1 + 1) * cell - inset, j0 * cell + inset, (j1 + 1) * cell - inset)));
+                ConvexPolygon2.Rectangle(i0 * cell + inset, (i1 + 1) * cell - inset, j0 * cell + inset, (j1 + 1) * cell - inset), edges, ground,
+                Doors(i0 - left - 1, j0 - down - 1, i1 + right + 1, j1 + up + 1, cell, Leaf, (i, j) => byKey.ContainsKey(Key(i, j))), named));
         }
+    }
+
+    private static List<double[]> Doors(int i0, int j0, int i1, int j1, double cell, Func<int, int, bool> leaf, Func<int, int, bool> wall)
+    {
+        const double frame = 0.1;
+        var doors = new List<double[]>();
+        var from = int.MinValue;
+        int low = 0, high = 0;
+        for (var i = i0; i <= i1 + 1; i++)
+        {
+            int min = int.MaxValue, max = int.MinValue;
+            for (var j = j0; j <= j1 && i <= i1; j++)
+                if (leaf(i, j)) { min = Math.Min(min, j); max = Math.Max(max, j); }
+            if (max >= min)
+            {
+                if (from == int.MinValue) (from, low, high) = (i, min, max);
+                else (low, high) = (Math.Min(low, min), Math.Max(high, max));
+            }
+            else if (from != int.MinValue)
+            {
+                // Leaves at different heights share a box: one that is mostly wall protects nothing.
+                var solid = 0;
+                for (var a = from; a < i; a++)
+                    for (var b = low; b <= high; b++)
+                        if (wall(a, b)) solid++;
+                if ((i - from) * cell >= MinPassage && solid * 2 < (i - from) * (high - low + 1))
+                    doors.Add(new[] { from * cell - frame, low * cell - frame, i * cell + frame, (high + 1) * cell + frame });
+                from = int.MinValue;
+            }
+        }
+        return doors;
+    }
+
+    private const double LeafThickness = 0.1;
+    // Between two parts of one slab: wider than a wall or floor that joins it, no wider than a gate.
+    private const double MinPassage = 0.6;
+    private const double MaxPassage = 5.0;
+
+    // What ends a side that reaches `extended` cells past the panel.
+    private static PanelEdge Edge(Dictionary<long, Solid> slab, double cell, int extended, int from, int to, Func<int, int, (int I, int J)> at,
+        Func<int, int, bool> passage, Func<int, int, bool> leaf)
+    {
+        var ends = false;
+        var goesOn = 0;
+        for (var k = from; k <= to; k++)
+        {
+            var (i, j) = at(extended + 1, k);
+            if (slab.ContainsKey(Key(i, j))) { goesOn++; continue; }
+            if (leaf(i, j)) continue; // its frame covers the wall's end
+            ends = true;
+            var width = 0;
+            while (width * cell <= MaxPassage)
+            {
+                (i, j) = at(extended + 1 + width, k);
+                if (slab.ContainsKey(Key(i, j))) break;
+                if (!passage(i, j)) return PanelEdge.Rough;
+                width++;
+            }
+            if (width * cell < MinPassage || width * cell > MaxPassage) return PanelEdge.Rough;
+        }
+        if (!ends) return PanelEdge.Plain;
+        // Pillars between windows go on past the side: a cut along it would run straight through them.
+        return goesOn * 5 > to - from + 1 ? PanelEdge.Rough : PanelEdge.Open;
     }
 
     private static int Extend(Dictionary<long, Solid> cells, int reach, Func<int, (int I0, int J0, int I1, int J1)> strip)

@@ -4,9 +4,9 @@
 
 - Windows with Windows PowerShell 5.1
 - .NET 10 SDK
-- .NET Framework 4.7.2 targeting pack (Visual Studio or the .NET Framework 4.7.2 Developer Pack)
-- A local SPT 4.1.6 installation (Escape from Tarkov 0.16.9.40743) for build references
-- Fika.Core 2.4 (`Fika.Core.dll`), referenced by the co-op layer; by default from the installation's `BepInEx/plugins/Fika`
+- Internet access for the reference packages from nuget.org and nuget.sp-tushonka.com (see `NuGet.Config`)
+- A local SPT 5.0.0 installation (Escape from Tarkov 1.3.5.1.48982); its database is used by the server tests
+- Fika.Core 3.0 (`Fika.Core.dll`), referenced by the co-op layer; by default from the installation's `BepInEx/plugins/Fika`
 
 ## Commands
 
@@ -24,11 +24,12 @@ when Fika is not installed in that folder.
 
 | Path | Output |
 |---|---|
-| `src/DynamicDestruction` | BepInEx plugin (.NET Framework 4.7.2) |
-| `src/DynamicDestruction.Fika` | Fika co-op layer (.NET Standard 2.1), loaded by the plugin only when Fika is installed |
+| `src/DynamicDestruction` | BepInEx plugin (.NET 10, IL2CPP) |
+| `src/DynamicDestruction.Fika` | Fika co-op layer (.NET 10), loaded by the plugin only when Fika is installed |
 | `src/DynamicDestruction.Server` | SPT server mod for the tool items and their Prapor offers (.NET 10) |
 | `tests/DynamicDestruction.Tests` | Geometry, discovery, damage, debris and audio tests |
 | `tests/DynamicDestruction.Fika.Tests` | Co-op packet and event order tests against Fika.Core |
+| `tests/UnityStub` | Stand-in for the few Unity types the co-op tests load outside the game |
 | `tests/DynamicDestruction.Server.Tests` | Item and offer registration tests against the SPT database |
 
 ## Assets

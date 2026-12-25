@@ -31,7 +31,7 @@ internal sealed class MeshSlotRegistry
     public int Count => _slots.Count;
     public IEnumerable<MeshSlot> All => _slots.Values;
 
-    public bool TryGet(Component component, out MeshSlot slot) => _byComponent.TryGetValue(component, out slot);
+    public bool TryGet(Component component, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out MeshSlot slot) => _byComponent.TryGetValue(component, out slot);
 
     // A primitive collider is replaced by a mesh collider once cut; hits on the replacement find the same slot.
     public void Link(Component replacement, MeshSlot slot) => _byComponent[replacement] = slot;
@@ -81,7 +81,7 @@ internal sealed class MeshSlotRegistry
         {
             // Doors can swing after scene indexing. Sample just this leaf's current hierarchy.
             foreach (var filter in door.GetComponentsInChildren<MeshFilter>())
-                if (filter.TryGetComponent<MeshRenderer>(out var renderer))
+                if (filter.GetComponent<MeshRenderer>() is { } renderer && renderer != null)
                     items.Add(new SceneIndex.Item(filter.gameObject, renderer.bounds, SceneIndex.Kind.Renderer));
                 else if (SceneRenderers.WasKept(filter) && filter.sharedMesh != null)
                     items.Add(new SceneIndex.Item(filter.gameObject, SceneRenderers.CurrentBounds(filter), SceneIndex.Kind.Renderer));
@@ -187,7 +187,7 @@ internal sealed class MeshSlotRegistry
     private string ShellKey(Transform shell)
     {
         if (_shellKeys.TryGetValue(shell, out var key)) return key;
-        key = "dd:t:" + shell.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        key = "dd:t:" + EntityId.ToULong(shell.GetEntityId()).ToString(System.Globalization.CultureInfo.InvariantCulture);
         _shellKeys[shell] = key;
         _shellsByKey[key] = shell;
         return key;

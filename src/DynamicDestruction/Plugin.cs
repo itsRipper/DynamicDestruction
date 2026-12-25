@@ -1,5 +1,6 @@
 using System.IO;
 using BepInEx;
+using BepInEx.Unity.IL2CPP;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Network;
@@ -8,54 +9,59 @@ using DynamicDestruction.World;
 namespace DynamicDestruction;
 
 [BepInPlugin(Guid, DisplayName, Version)]
+[BepInDependency("com.sptushonka.core")]
 public sealed class Plugin : ModPlugin
 {
     public const string Guid = "itsripper.dynamicdestruction";
     public const string DisplayName = "Dynamic Destruction";
-    public const string Version = "1.1.1";
+    public const string Version = "2.0.0";
 
     private WallRuntime? _walls;
+    private INetworkIntegration? _fika;
 
-    private void Start()
+    internal override void Start()
     {
         if (_walls == null) return;
-        FikaIntegrationLoader.TryStart(gameObject, Logger);
+        _fika = FikaIntegrationLoader.TryStart(Log);
         SceneRenderers.Install();
     }
 
-    private void LateUpdate()
+    internal override void Update()
     {
-        _walls?.PoseTools();
+        base.Update();
+        _fika?.Tick();
     }
+
+    internal override void LateUpdate() => _walls?.PoseTools();
 
     protected override void Configure()
     {
         var settings = new Settings(Config);
         if (!settings.Enabled.Value)
         {
-            Logger.LogInfo(TraceLine.Format("DD_DISABLED", ("reason", "config")));
+            Log.LogInfo(TraceLine.Format("DD_DISABLED", ("reason", "config")));
             return;
         }
-        DetailLog.Source = settings.DetailedLogging.Value ? Logger : null;
-        Explosions.Install(Patches, Logger);
-        HammerHits.Install(Patches);
-        HammerSlam.Install(Patches, Logger);
-        BreachingTools.Install(Patches);
-        BreachPrompt.Install(Patches);
-        BreachDecals.Install(Patches);
-        BreachVisibility.Install(Patches);
+        DetailLog.Source = settings.DetailedLogging.Value ? Log : null;
+        Explosions.Install(Log);
+        HammerHits.Install();
+        HammerSlam.Install(Log);
+        BreachingTools.Install();
+        BreachPrompt.Install();
+        BreachDecals.Install();
+        BreachVisibility.Install();
         Features.Add(new Explosions.RaidFeature());
-        Features.Add(new FrameTimeSampler(Logger, settings));
-        var directory = Path.GetDirectoryName(Info.Location)!;
-        ToolSkins.Install(Patches, Logger, directory);
-        var walls = _walls = new WallRuntime(Logger, settings);
+        Features.Add(new FrameTimeSampler(Log, settings));
+        var directory = Path.GetDirectoryName(typeof(Plugin).Assembly.Location)!;
+        ToolSkins.Install(Log, directory);
+        var walls = _walls = new WallRuntime(Log, settings);
         Features.Add(walls);
-        Features.Add(new DevTools(Logger, settings, walls));
+        Features.Add(new DevTools(Log, settings, walls));
     }
 
-    protected override void OnDestroy()
+    internal override void Shutdown()
     {
-        base.OnDestroy();
+        base.Shutdown();
         ToolSkins.Uninstall();
         SceneRenderers.Uninstall();
         Explosions.Uninstall();

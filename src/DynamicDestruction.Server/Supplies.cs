@@ -29,7 +29,7 @@ public sealed class Supplies(CustomItemService items, TradersTable traders, Temp
         new()
         {
             NewId = ToolIds.Hammer, NewItemName = "dd_sledge_s9", ItemTplToClone = ToolIds.UtilityAxe,
-            ParentId = "5447e1d04bdc2dff2f8b4567", HandbookParentId = "5b5f7a0886f77409407a7f96",
+            ParentId = "6ae86461a9a43f9f0608632f", HandbookParentId = "5b5f7a0886f77409407a7f96",
             HandbookPriceRoubles = 45000, FleaPriceRoubles = 45000,
             OverrideProperties = new TemplateItemProperties { ExaminedByDefault = true, CanSellOnRagfair = false },
             Locales = new Dictionary<string, LocaleDetails>
@@ -43,7 +43,7 @@ public sealed class Supplies(CustomItemService items, TradersTable traders, Temp
             // A knife (ER Bayonet) so EFT draws it into the right hand from a quick slot or the melee
             // slot with its own one-hand animation; the client dresses it with the torch mesh.
             NewId = ToolIds.Torch, NewItemName = "dd_blowtorch_bt43", ItemTplToClone = "54491bb74bdc2d09088b4567",
-            ParentId = "5447e1d04bdc2dff2f8b4567", HandbookParentId = "5b5f7a0886f77409407a7f96",
+            ParentId = "6ae864612cb831a2b808632e", HandbookParentId = "5b5f7a0886f77409407a7f96",
             HandbookPriceRoubles = 15000, FleaPriceRoubles = 15000,
             OverrideProperties = new TemplateItemProperties { ExaminedByDefault = true, CanSellOnRagfair = false, Weight = 0.48 },
             Locales = new Dictionary<string, LocaleDetails>

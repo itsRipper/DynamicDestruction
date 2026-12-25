@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
 using BepInEx.Logging;
 using DynamicDestruction.Diagnostics;
@@ -7,14 +8,15 @@ using DynamicDestruction.Framework;
 using EFT;
 using EFT.AssetsManager;
 using EFT.InventoryLogic;
+using HarmonyLib;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
 
 internal static class ToolSkins
 {
-    private delegate void Created(Item __0, ref Task<GameObject> __result);
-    private delegate void Hashed(Item __0, ref int __result);
     // Raise when a tool or charge model changes: EFT caches rendered item icons on disk under their
     // hash (IconsHash.GetItemHash) and would keep showing the old models.
     private const int ModelRevision = 4;
@@ -22,24 +24,49 @@ internal static class ToolSkins
     private static ManualLogSource? _log;
     private static string _directory = "";
 
-    public static void Install(PatchSet patches, ManualLogSource log, string directory)
+    public static void Install(ManualLogSource log, string directory)
     {
         _log = log;
         _directory = directory;
-        patches.Postfix(PatchSet.Only(typeof(ObjectsFactory), nameof(ObjectsFactory.CreateItemAsync)), new Created(After));
-        patches.Prefix(PatchSet.Method(typeof(AssetPoolObject), nameof(AssetPoolObject.ReturnToPool)),
-            new Action<AssetPoolObject>(Return));
-        patches.Postfix(PatchSet.Method(typeof(IconsHash), nameof(IconsHash.GetItemHash), typeof(Item)), new Hashed(IconOfModel));
+        new CreateItemPatch().Enable();
+        new ReturnToPoolPatch().Enable();
+        new ItemHashPatch().Enable();
+    }
+
+    private sealed class CreateItemPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(ObjectsFactory), nameof(ObjectsFactory.CreateItemAsync));
+
+        [PatchPostfix]
+        private static void Postfix(Item __0, ref Il2CppSystem.Threading.Tasks.Task<GameObject>? __result) => After(__0, ref __result);
+    }
+
+    private sealed class ReturnToPoolPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(AssetPoolObject), nameof(AssetPoolObject.ReturnToPool), Type.EmptyTypes);
+
+        [PatchPrefix]
+        private static void Prefix(AssetPoolObject __instance) => Return(__instance);
+    }
+
+    private sealed class ItemHashPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(IconsHash), nameof(IconsHash.GetItemHash), new[] { typeof(Item) });
+
+        [PatchPostfix]
+        private static void Postfix(Item __0, ref int __result) => IconOfModel(__0, ref __result);
     }
 
     // The torch's render mesh under a held or dropped BT-43 (mesh space of the ER Bayonet).
     public static Transform? Torch(GameObject root) => _torch?.Dressed(root);
 
-    private static void After(Item __0, ref Task<GameObject> __result)
+    private static void After(Item __0, ref Il2CppSystem.Threading.Tasks.Task<GameObject>? __result)
     {
         if (__result == null) return;
-        if (__0?.StringTemplateId == ToolIds.Hammer) __result = Dress(__result, "sledge.ddmesh", "weapon_utility_axe_LOD");
-        else if (__0?.StringTemplateId == ToolIds.Torch) __result = Dress(__result, "torch.ddmesh", "weapon_extrema_ratio_fulcrum_LOD");
+        if (__0?.StringTemplateId == ToolIds.Hammer) __result = Dress(__result.AsManaged(), "sledge.ddmesh", "weapon_utility_axe_LOD").ToIl2Cpp();
+        else if (__0?.StringTemplateId == ToolIds.Torch) __result = Dress(__result.AsManaged(), "torch.ddmesh", "weapon_extrema_ratio_fulcrum_LOD").ToIl2Cpp();
     }
 
     private static void IconOfModel(Item __0, ref int __result)

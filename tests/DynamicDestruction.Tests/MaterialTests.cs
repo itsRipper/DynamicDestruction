@@ -135,6 +135,16 @@ internal static class MaterialTests
         Check(fit.Definition.FullColliderRims && fit.Definition.CutBefore == 0, "fit: colliders rim the whole slab");
         Check(Near(fit.Definition.CutAfter, 0.14, 0.01) && fit.Selected[4], "fit: a layer 0.14 m behind the slab is cut without rims (" + fit.Definition.CutAfter + ")");
         Check(fit.Definition.Damage.OpenEnergy > 1 && fit.Definition.Debris.Material == "concrete", "fit: concrete damage and debris set");
+        // A key cabinet on the inner face goes whole or not at all; the lining of a window goes with the wall.
+        var cabinet = GeometryTests.BoxMesh(new Vec3(0.29, 1.0, 0), new Vec3(0.7, 1.7, 0.8));
+        var sides = GeometryTests.FromTriangles(DiscoveryTests.Quad(new Vec3(0.02, 1.0, -2), new Vec3(0.26, 0, 0), new Vec3(0, 0, 1.5), new Vec3(0, 1, 0)).ToArray());
+        var dressed = WallFit.Run(definition, new List<SurgeryPart>
+        {
+            parts[0], parts[1], parts[2], parts[3], new("keys_LOD0", PartRole.Visual, 0, cabinet, identity),
+            new("keys_COLLIDER", PartRole.MovementCollider, 0, cabinet, identity), new("lining_LOD0", PartRole.Visual, 0, sides, identity),
+        }, new List<string> { "room", "room", "skin", "room", "keys", "keys", "trim" });
+        Check(dressed.Ok && !dressed.Selected[4] && !dressed.Selected[5], "fit: a cabinet on the wall is not cut in half");
+        Check(dressed.Selected[6], "fit: the lining of a window is cut with the wall");
         var bare = WallFit.Run(definition, new List<SurgeryPart> { parts[0], parts[5] }, new List<string> { "room", "props" });
         Check(!bare.Ok && bare.Problem!.Contains("nothing visible"), "fit: a collider without anything visible is not a wall (trusses, blockers)");
         var floor = DamageTests.TestWall();

@@ -21,12 +21,12 @@ public readonly struct SerializedObjectInfo
     public int ClassId { get; }
 }
 
-// Format version 22 (Unity 2022.3). EFT's player files have no type trees, so object layouts are fixed
+// Format version 23 (Unity 6000.5). EFT's player files have no type trees, so object layouts are fixed
 // per Unity version; see MeshAssetReader.
 public sealed class SerializedFileIndex
 {
     public const int ClassMesh = 43;
-    private const int HeaderSizeV22 = 48;
+    private const int HeaderSize = 48;
 
     private SerializedFileIndex(string path, int version, string unityVersion, List<SerializedObjectInfo> objects)
     {
@@ -45,25 +45,25 @@ public sealed class SerializedFileIndex
     public static SerializedFileIndex Read(string path)
     {
         using var stream = OpenShared(path);
-        var head = ReadExactly(stream, 0, HeaderSizeV22);
+        var head = ReadExactly(stream, 0, HeaderSize);
         var header = new ByteReader(head, 0, bigEndian: true);
         header.U32(); // legacy metadata size
         header.U32(); // legacy file size
         var version = (int)header.U32();
         header.U32(); // legacy data offset
-        if (version != 22)
-            throw new NotSupportedException("Serialized file format " + version + " in " + path + " (supported: 22, Unity 2022.3).");
+        if (version != 23)
+            throw new NotSupportedException("Serialized file format " + version + " in " + path + " (supported: 23, Unity 6000.5).");
         var bigEndian = header.Bool();
         header.Skip(3);
         var metadataSize = header.U32();
         var fileSize = header.I64();
         var dataOffset = header.I64();
         if (fileSize != stream.Length) throw new FormatException("File size mismatch in " + path + ": header " + fileSize + ", actual " + stream.Length + ".");
-        if (metadataSize == 0 || HeaderSizeV22 + (long)metadataSize > stream.Length) throw new FormatException("Bad metadata size in " + path + ".");
+        if (metadataSize == 0 || HeaderSize + (long)metadataSize > stream.Length) throw new FormatException("Bad metadata size in " + path + ".");
 
         // Metadata follows the header; alignment inside it is relative to the file start, and the
         // header length (48) is a multiple of 4, so aligning relative to the block is equivalent.
-        var metadata = new ByteReader(ReadExactly(stream, HeaderSizeV22, (int)metadataSize), 0, bigEndian);
+        var metadata = new ByteReader(ReadExactly(stream, HeaderSize, (int)metadataSize), 0, bigEndian);
         var unityVersion = metadata.CString();
         metadata.I32(); // target platform
         var hasTypeTree = metadata.Bool();

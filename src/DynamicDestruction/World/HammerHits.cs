@@ -1,7 +1,9 @@
 using System;
-using DynamicDestruction.Framework;
+using System.Reflection;
 using EFT;
 using EFT.Ballistics;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
@@ -10,19 +12,52 @@ internal static class HammerHits
 {
     public static Func<Vector3, Vector3, Collider, bool>? Hit;
 
-    private delegate bool Kick(Player.KnifeController __instance, ref bool __result);
-    private delegate bool Strike(Player.BaseKnifeController __instance, Player.KnifeRaycastHit __0, BallisticCollider __1, ref PlayerHitInfo? __result);
-
-    public static void Install(PatchSet patches)
+    public static void Install()
     {
-        patches.Prefix(PatchSet.Method(typeof(Player.BaseKnifeController), nameof(Player.BaseKnifeController.ProcessHit),
-                typeof(Player.KnifeRaycastHit), typeof(BallisticCollider)), new Strike(NoKnifeImpact));
-        patches.Postfix(PatchSet.Method(typeof(Player.KnifeController), nameof(Player.KnifeController.OnComboPlanning)),
-            new Action<Player.KnifeController>(OneSwing));
-        patches.Prefix(PatchSet.Method(typeof(Player.KnifeController), nameof(Player.KnifeController.MakeKnifeKick)), new Kick(NoSwing));
-        patches.Postfix(PatchSet.Method(typeof(Player.KnifeController), nameof(Player.KnifeController.MakeKnifeKick)),
-            new Action<Player.KnifeController, bool>(SlamOnKick));
-        patches.Prefix(PatchSet.Method(typeof(Player.KnifeController), nameof(Player.KnifeController.MakeAlternativeKick)), new Kick(AlternativeSwing));
+        new ProcessHitPatch().Enable();
+        new ComboPlanningPatch().Enable();
+        new KnifeKickPatch().Enable();
+        new AlternativeKickPatch().Enable();
+    }
+
+    private sealed class ProcessHitPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(Player.BaseKnifeController),
+            nameof(Player.BaseKnifeController.ProcessHit), new[] { typeof(Player.KnifeRaycastHit), typeof(BallisticCollider) });
+
+        [PatchPrefix]
+        private static bool Prefix(Player.BaseKnifeController __instance, Player.KnifeRaycastHit __0, BallisticCollider __1, ref PlayerHitInfo? __result) =>
+            NoKnifeImpact(__instance, __0, __1, ref __result);
+    }
+
+    private sealed class ComboPlanningPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player.KnifeController), nameof(Player.KnifeController.OnComboPlanning));
+
+        [PatchPostfix]
+        private static void Postfix(Player.KnifeController __instance) => OneSwing(__instance);
+    }
+
+    private sealed class KnifeKickPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player.KnifeController), nameof(Player.KnifeController.MakeKnifeKick));
+
+        [PatchPrefix]
+        private static bool Prefix(Player.KnifeController __instance, ref bool __result) => NoSwing(__instance, ref __result);
+
+        [PatchPostfix]
+        private static void Postfix(Player.KnifeController __instance, bool __result) => SlamOnKick(__instance, __result);
+    }
+
+    private sealed class AlternativeKickPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(Player.KnifeController), nameof(Player.KnifeController.MakeAlternativeKick));
+
+        [PatchPrefix]
+        private static bool Prefix(Player.KnifeController __instance, ref bool __result) => AlternativeSwing(__instance, ref __result);
     }
 
     private static void SlamOnKick(Player.KnifeController __instance, bool __result)

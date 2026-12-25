@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using BepInEx.Logging;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
@@ -7,27 +8,24 @@ using EFT;
 using EFT.Ballistics;
 using EFT.RocketLauncher;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
 
 internal static class Explosions
 {
-    private static readonly AccessTools.FieldRef<RocketProjectile, Shot> RocketShot =
-        AccessTools.FieldRefAccess<RocketProjectile, Shot>("_rocketShot");
-
     private static ManualLogSource? _log;
     private static bool _subscribed;
 
     // Blast radius is maxExplosionDistance; 0 for rockets, which have no such value.
     public static event Action<Vector3, ImpactSource, float>? Exploded;
 
-    public static void Install(PatchSet patches, ManualLogSource log)
+    public static void Install(ManualLogSource log)
     {
         _log = log;
         // Rockets use their own volumetric model and never reach ExplosionSharedMethods.
-        patches.Postfix(PatchSet.Method(typeof(RocketProjectile), nameof(RocketProjectile.Explosion)),
-            new Action<RocketProjectile>(RocketExplosionPostfix));
+        new RocketExplosionPatch().Enable();
     }
 
     public static void Uninstall() => Unsubscribe();
@@ -46,18 +44,34 @@ internal static class Explosions
         _subscribed = false;
     }
 
-    private static void OnSharedExplosion(Vector3 position, float maxExplosionDistance)
+    private static void OnSharedExplosion(Vector3 position, float maxExplosionDistance, int thrower)
     {
         Raise(position, ImpactSource.Explosion, maxExplosionDistance);
         DetailLog.Source?.LogInfo(TraceLine.Format("DD_EXPLOSION",
             ("pos", Format(position)), ("maxDist", maxExplosionDistance), ("frame", Time.frameCount)));
     }
 
-    private static void RocketExplosionPostfix(RocketProjectile __instance)
+    private sealed class RocketExplosionPatch : ModulePatch
     {
-        var shot = RocketShot(__instance);
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(RocketProjectile), nameof(RocketProjectile.RocketTick));
+
+        [PatchPrefix]
+        private static void Prefix(RocketProjectile __instance, out bool __state) => __state = __instance._isLaunched;
+
+        // Explosion() is inlined into RocketTick. The tick that detonates sets the coroutine and ends the flight.
+        [PatchPostfix]
+        private static void Postfix(RocketProjectile __instance, bool __state)
+        {
+            if (__state && !__instance._isLaunched && __instance._explosionCoroutine != null) OnRocketExplosion(__instance);
+        }
+    }
+
+    private static void OnRocketExplosion(RocketProjectile rocket)
+    {
+        var shot = rocket._rocketShot;
         var point = shot?.HitPoint ?? Vector3.zero;
-        if (point == Vector3.zero || !(point.sqrMagnitude < float.PositiveInfinity)) point = __instance.transform.position;
+        if (point == Vector3.zero || !(point.sqrMagnitude < float.PositiveInfinity)) point = rocket.transform.position;
         else if (shot != null && shot.HitNormal.sqrMagnitude > 0.5f)
             point += shot.HitNormal.normalized * 0.06f;
         if (_subscribed && point.sqrMagnitude < float.PositiveInfinity) Raise(point, ImpactSource.Rocket, 0f);

@@ -50,13 +50,14 @@ internal sealed class SurfaceCatalog
 
     private readonly struct Capture
     {
-        public Capture(string shellKey, string mesh, int vertices, int subMeshes, Bounds bounds, Affine world, int instance, (int, string, bool) address)
+        public Capture(string shellKey, string mesh, int vertices, int subMeshes, Bounds bounds, Affine world, ulong instance, (int, string, bool) address)
         {
             ShellKey = shellKey;
             Mesh = mesh;
             Vertices = vertices;
             SubMeshes = subMeshes;
-            Bounds = bounds;
+            Center = UnityMeshes.Vec(bounds.center);
+            Extents = UnityMeshes.Vec(bounds.extents);
             World = world;
             Instance = instance;
             Address = address;
@@ -66,8 +67,9 @@ internal sealed class SurfaceCatalog
         public string Mesh { get; }
         public int Vertices { get; }
         public int SubMeshes { get; }
-        public Bounds Bounds { get; }
-        public int Instance { get; }
+        public Vec3 Center { get; }
+        public Vec3 Extents { get; }
+        public ulong Instance { get; }
         public (int, string, bool) Address { get; }
         public Affine World { get; }
     }
@@ -98,7 +100,7 @@ internal sealed class SurfaceCatalog
         var timer = Stopwatch.StartNew();
         _terrain = UnityEngine.Object.FindObjectsOfType<TerrainCollider>();
         var keys = new Dictionary<Transform, string>();
-        var addresses = new Dictionary<int, (int, string, bool)>();
+        var addresses = new Dictionary<ulong, (int, string, bool)>();
         foreach (var collider in UnityEngine.Object.FindObjectsOfType<MeshCollider>())
         {
             if (collider == null || !collider.enabled || collider.isTrigger || collider.sharedMesh == null) continue;
@@ -126,7 +128,7 @@ internal sealed class SurfaceCatalog
                 _vehicleShells.Add(key);
                 _shells[key] = shell;
             }
-            var id = mesh.GetInstanceID();
+            var id = EntityId.ToULong(mesh.GetEntityId());
             if (!addresses.TryGetValue(id, out var address)) addresses[id] = address = UnityMeshes.Address(collider);
             _captures.Add(new Capture(key, mesh.name, mesh.vertexCount, mesh.subMeshCount, mesh.bounds, UnityMeshes.Affine(collider.transform.localToWorldMatrix), id, address));
         }
@@ -146,7 +148,7 @@ internal sealed class SurfaceCatalog
     {
         var timer = Stopwatch.StartNew();
         var meshes = new List<SurfaceMesh>();
-        var cache = new Dictionary<int, MeshData?>();
+        var cache = new Dictionary<ulong, MeshData?>();
         var missing = 0;
         foreach (var capture in _captures)
         {
@@ -155,7 +157,7 @@ internal sealed class SurfaceCatalog
             if (!cache.TryGetValue(key, out var data))
             {
                 var asset = library.Load(capture.Mesh, capture.Vertices, capture.SubMeshes, out _,
-                    (UnityMeshes.Vec(capture.Bounds.center), UnityMeshes.Vec(capture.Bounds.extents)), capture.Address);
+                    (capture.Center, capture.Extents), capture.Address);
                 try { data = asset != null ? MeshData.FromAsset(asset) : null; }
                 catch (Exception error) when (error is ArgumentException or FormatException or NotSupportedException)
                 {

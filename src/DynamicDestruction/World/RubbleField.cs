@@ -5,6 +5,7 @@ using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -49,8 +50,7 @@ internal sealed class RubbleField
     private readonly HashSet<(Transform, (string, Kind))> _seen = new();
     private readonly List<(float At, string Material, Kind Kind, Vector3 Point, float Size, int Seed)> _pending = new();
     private readonly Queue<GameObject> _spawned = new();
-    private readonly List<Renderer> _parts = new();
-    private readonly RaycastHit[] _hits = new RaycastHit[8];
+    private readonly Il2CppStructArray<RaycastHit> _hits = new(8);
     private int _placed, _noTemplate, _noGround, _noCopy, _detailed;
 
     public RubbleField(ManualLogSource log) => _log = log;
@@ -231,15 +231,13 @@ internal sealed class RubbleField
     private GameObject? Copy(Transform template)
     {
         if (template == null) return null;
-        _parts.Clear();
-        template.GetComponentsInChildren(true, _parts);
         // The map's own layer: cameras and culling treat the copy like the prop it came from.
         var root = new GameObject("DD_Rubble") { layer = template.gameObject.layer };
         // Relative to the template's heading only: its parts keep the tilt they lie on the map's ground
         // with. Decal and debris roots are often turned 90 degrees and stood upright when copied as is.
         var inverse = Matrix4x4.TRS(template.position, Quaternion.Euler(0, template.eulerAngles.y, 0), template.lossyScale).inverse;
         var any = false;
-        foreach (var part in _parts)
+        foreach (var part in template.GetComponentsInChildren<Renderer>(true))
         {
             // A statically batched part draws the whole combined batch mesh.
             if (part is not MeshRenderer renderer || !Main(renderer.name) || renderer.isPartOfStaticBatch) continue;

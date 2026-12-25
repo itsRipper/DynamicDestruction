@@ -38,6 +38,18 @@ public static class ContactPatch
         static double Limit(double distance) => Math.Max(0.35, Math.Min(Reach, distance));
         wall.Region = new() { new[] { -Limit(left), -Limit(down) }, new[] { Limit(right), -Limit(down) },
             new[] { Limit(right), Limit(up) }, new[] { -Limit(left), Limit(up) } };
+        static PanelEdge Edge(double distance) => distance < Reach ? PanelEdge.Rough : PanelEdge.Plain;
+        wall.Edges = new[] { Edge(left), Edge(right), Math.Abs(wall.Normal[1]) < 0.1 ? PanelEdge.Plain : Edge(down), Edge(up) };
+    }
+
+    // The charge's hole passes a border where only the patch ends, not the surface: it needs a patch of its own.
+    public static bool CutsShort(WallDefinition patch, Point2 point, ImpactSource source)
+    {
+        var (width, height) = WallState.PlacedSize(patch, source);
+        var (min, max) = patch.RegionPolygon().Bounds();
+        const double open = Reach - 0.02;
+        return min.U < -open && point.U - width < min.U || max.U > open && point.U + width > max.U ||
+            min.V < -open && point.V - height < min.V || max.V > open && point.V + height > max.V;
     }
 
     // The patch ends where the object that was hit ends: a fence cloth stops above the ground, and a
@@ -67,6 +79,10 @@ public static class ContactPatch
         minU = Math.Max(min.U, minU - 0.01); maxU = Math.Min(max.U, maxU + 0.01);
         minV = Math.Max(min.V, minV - 0.01); maxV = Math.Min(max.V, maxV + 0.01);
         if (maxU - minU < 0.1 || maxV - minV < 0.1) return;
+        // Where the object itself ends nothing holds a ragged remainder.
+        var ends = new[] { minU > min.U, maxU < max.U, minV > min.V, maxV < max.V };
+        for (var side = 0; side < wall.Edges.Length; side++)
+            if (ends[side]) wall.Edges[side] = PanelEdge.Plain;
         wall.Region = new() { new[] { minU, minV }, new[] { maxU, minV }, new[] { maxU, maxV }, new[] { minU, maxV } };
     }
 

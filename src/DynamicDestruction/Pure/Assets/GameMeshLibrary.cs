@@ -38,9 +38,9 @@ public sealed class GameMeshLibrary
         {
             var path = Path.Combine(dataDirectory, fileName);
             var index = SerializedFileIndex.Read(path);
-            // EFT ships the primitive library from a different 2022.3 patch. Keep the
+            // EFT ships the primitive library from a different 6000.5 patch. Keep the
             // version exception local to that exact built-in file and player pair.
-            var builtin = fileName == Builtins && requiredUnityVersion == "2022.3.43f1" && index.UnityVersion == "2022.3.34f1";
+            var builtin = fileName == Builtins && requiredUnityVersion == "6000.5.7f1" && index.UnityVersion == "6000.5.2f1";
             if (!builtin && !string.Equals(index.UnityVersion, requiredUnityVersion, StringComparison.Ordinal))
                 throw new NotSupportedException(fileName + " was built by Unity " + index.UnityVersion + "; supported: " + requiredUnityVersion + ".");
             library.UnityVersion = requiredUnityVersion;
@@ -55,7 +55,7 @@ public sealed class GameMeshLibrary
             var length = 0;
             foreach (var info in index.Objects)
             {
-                // 2022.3 player layout: MeshFilter and MeshCollider end in a 12-byte mesh PPtr.
+                // 6000.5 player layout: MeshFilter and MeshCollider end in a 12-byte mesh PPtr.
                 if (scene && ((info.ClassId == 33 && info.ByteSize == 24) || (info.ClassId == 64 && info.ByteSize == 64)))
                 {
                     var offset = info.ByteStart + info.ByteSize - 12;

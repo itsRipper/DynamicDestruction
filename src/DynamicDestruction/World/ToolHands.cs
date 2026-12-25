@@ -42,7 +42,7 @@ internal sealed class ToolHands
         if (factory == null || item.Prefab == null) return false;
         var pools = factory.GetPools(ObjectsFactory.PoolsCategory.Raid);
         return pools != null && pools.PoolsDictionary.TryGetValue(item.Prefab, out var data)
-            && data.Source?.Task.Status == System.Threading.Tasks.TaskStatus.RanToCompletion;
+            && data.Source?.Task.Status == Il2CppSystem.Threading.Tasks.TaskStatus.RanToCompletion;
     }
 
     public bool Reach(Item item)

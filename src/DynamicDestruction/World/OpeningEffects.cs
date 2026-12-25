@@ -26,12 +26,15 @@ internal sealed class OpeningEffects
     private readonly BreachDecals _decals;
     private readonly DebrisPool? _debris;
     private readonly RubbleField? _rubble;
+    private readonly List<LiveWall> _sharing = new();
+    private readonly Func<Vec3, bool> _gone;
 
     public OpeningEffects(ManualLogSource log, Settings settings, Func<SceneIndex> scene)
     {
         _log = log;
         _settings = settings;
         _scene = scene;
+        _gone = Gone;
         Material? rebar = null;
         var rebarRank = int.MaxValue;
         foreach (var material in Resources.FindObjectsOfTypeAll<Material>())
@@ -96,11 +99,47 @@ internal sealed class OpeningEffects
             var at = wall.LastBlast ?? UnityMeshes.Vector(wall.Frame.World(WallState.Centre(holes[0]), wall.Definition.Thickness / 2));
             Audio?.Break(DebrisProfile.For(wall.Definition.Debris).Material, at, Mathf.Sqrt((float)wall.State.OpenArea) / 2);
         }
+        FindSharing(wall);
         SpawnDebris(snapshot, holes, slots, outputs);
         if (tracing) return;
-        _detail?.Apply(wall, holes);
+        if (_detail != null)
+        {
+            _detail.Apply(wall, holes, _gone);
+            // This hole may have removed what the neighbours' lumps and bars were fixed to.
+            foreach (var other in _sharing.ToArray())
+            {
+                if (!_detail.Shows(other)) continue;
+                FindSharing(other);
+                _detail.Apply(other, other.ShownHoles, _gone);
+            }
+        }
         if (selfCheck)
             for (var hole = 0; hole < holes.Count && hole < 4; hole++) SelfCheck(wall, holes[hole]);
+    }
+
+    // Open walls that cut the same meshes next to or across this one.
+    private void FindSharing(LiveWall wall)
+    {
+        _sharing.Clear();
+        if (wall.DoorAnchor != null) return;
+        foreach (var slot in wall.Slots)
+            foreach (var other in slot.Walls)
+                if (other != wall && other.DoorAnchor == null && other.ShownHoles.Count > 0 && Touch(wall.Box, other.Box) && !_sharing.Contains(other))
+                    _sharing.Add(other);
+    }
+
+    private static bool Touch((Vec3 Min, Vec3 Max) a, (Vec3 Min, Vec3 Max) b)
+    {
+        const double margin = 0.1;
+        return a.Min.X < b.Max.X + margin && b.Min.X < a.Max.X + margin && a.Min.Y < b.Max.Y + margin && b.Min.Y < a.Max.Y + margin &&
+            a.Min.Z < b.Max.Z + margin && b.Min.Z < a.Max.Z + margin;
+    }
+
+    private bool Gone(Vec3 world)
+    {
+        foreach (var other in _sharing)
+            if (SharedSlab.OpenAt(other.Definition, other.Frame, other.ShownHoles, world)) return true;
+        return false;
     }
 
     public void WakeDebris(LiveWall wall)
@@ -184,19 +223,25 @@ internal sealed class OpeningEffects
             if (outlines.Count == 0 && released.Count == 0) return;
             var (material, skin) = Skin(wall, slots, outputs, outlines, released);
             if (material != null) wall.DebrisMaterial = material;
+            // What a neighbouring panel opened before has already come down.
+            bool Fell(ConvexPolygon2 outline) => Gone(wall.Frame.World(outline.Centroid(), wall.Definition.Thickness / 2));
+            outlines.RemoveAll(Fell);
+            released.RemoveAll(Fell);
+            if (outlines.Count == 0 && released.Count == 0) return;
             var blast = wall.LastBlast.HasValue
                 ? UnityMeshes.Vec(wall.LastBlast.Value)
                 : wall.Frame.World(WallState.Centre(holes[holes.Count - 1]), -1.0);
             var timer = Stopwatch.StartNew();
             var seed = DamagePolygon.Seed(wall.Id, revision);
-            var slabs = CellDebris.Plan(wall.Definition, profile, outlines, blast, wall.LastStrength, wall.Collapsed, slabBudget, seed ^ 0x51ABUL, skin);
-            slabs.AddRange(CellDebris.Plan(wall.Definition, profile, released, blast, wall.LastStrength, true, 8, seed ^ 0x100CEUL, skin));
+            var slabs = CellDebris.Plan(wall.Definition, profile, outlines, blast, wall.LastStrength, wall.Collapsed, slabBudget, seed ^ 0x51ABUL, skin, _gone);
+            slabs.AddRange(CellDebris.Plan(wall.Definition, profile, released, blast, wall.LastStrength, true, 8, seed ^ 0x100CEUL, skin, _gone));
             Predicate<Collider> own = wall.Owns;
             _debris.SpawnSlabs(slabs, profile, wall.DebrisMaterial, own);
             var slabMs = timer.Elapsed.TotalMilliseconds;
             // Crumbs between the slabs of a blast (the slabs are the bulk).
             var pieces = outlines.Count == 0 ? new List<DebrisPiece>() :
                 DebrisPlanner.Plan(wall.Definition, profile, previous, holes, blast, wall.LastStrength, Math.Max(4, budget / 3), seed);
+            pieces.RemoveAll(piece => Gone(piece.Position));
             if (pieces.Count > 0) _debris.Spawn(pieces, profile, wall.DebrisMaterial, 0, own);
             if (_rubble != null && !tracing)
             {

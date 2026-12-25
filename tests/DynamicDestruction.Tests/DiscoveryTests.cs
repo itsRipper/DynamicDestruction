@@ -17,6 +17,8 @@ internal static class DiscoveryTests
         Composite();
         Inclined();
         SharedShells();
+        PierBetweenWindows();
+        ThinFence();
         Index();
     }
 
@@ -219,6 +221,46 @@ internal static class DiscoveryTests
         Check(rims == "back:0.30-0.54 front:0.00-0.30 middle:", $"discovery: rims per shell like the measured hall wall ({rims})");
         var single = SlabDiscovery.Find(new List<SurfaceMesh> { new SurfaceMesh("one", Quad(new Vec3(0, 0, 0), new Vec3(0, 0, 4), new Vec3(0, 3, 0), new Vec3(-1, 0, 0))) });
         Check(single.Count == 0, "discovery: a lone face (exterior wall, nothing behind) is no slab");
+    }
+
+    // Fence panels in the owner's Factory raid of 2026-12-25 counted as their own door leaf: the frame protection held the
+    // piece cut out by the torch and kept charges from opening them.
+    private static void ThinFence()
+    {
+        var up = new Vec3(0, 2.2, 0);
+        var along = new Vec3(0, 0, 2.2);
+        var fence = new SurfaceMesh("fence", Join(Quad(new Vec3(0, 0, 0), along, up, new Vec3(-1, 0, 0)), Quad(new Vec3(0.054, 0, 0), along, up, new Vec3(1, 0, 0))));
+        var panel = SlabDefinitions.ToDefinition(SlabDiscovery.Find(new[] { fence }, DiscoveryOptions.Raid()).Single(), "test");
+        WallMaterials.Apply(panel, WallMaterials.Plaster);
+        var middle = panel.Frame().Project(new Vec3(0, 1.1, 1.1));
+        var torch = new WallState(panel);
+        for (var i = 0; i <= 40; i++)
+            torch.Apply(new WallImpact(middle + new Point2(Math.Sin(i * Math.PI / 20) * 0.4, Math.Cos(i * Math.PI / 20) * 0.4), 0, i + 1,
+                i == 0 ? ImpactSource.Torch : ImpactSource.Trace, 0.075));
+        var charge = new WallState(panel);
+        charge.Apply(new WallImpact(middle, 0, 1, ImpactSource.Charge, 2.4));
+        Check(torch.IsOpenAt(middle) && torch.Released.Count > 0, "discovery: a piece cut out of a fence falls out");
+        Check(charge.IsOpenAt(middle), "discovery: a charge opens a fence");
+    }
+
+    // The brick pillar between two windows that no rocket opened in the owner's Factory raid of 2026-12-25: 0.8 m of wall
+    // between the windows, its two faces in different colliders.
+    private static void PierBetweenWindows()
+    {
+        List<Vec3> Side(double x, double facing)
+        {
+            var face = new List<Vec3>();
+            void Add(double z0, double z1, double y0, double y1) => face.AddRange(Quad(new Vec3(x, y0, z0), new Vec3(0, 0, z1 - z0), new Vec3(0, y1 - y0, 0), new Vec3(facing, 0, 0)));
+            Add(0, 8, 0, 1.6);
+            Add(0, 8, 2.6, 4.2);
+            Add(0, 2, 1.6, 2.6);
+            Add(3.6, 4.4, 1.6, 2.6);
+            Add(6, 8, 1.6, 2.6);
+            return face;
+        }
+        var found = SlabDiscovery.Find(new List<SurfaceMesh> { new("outside", Side(0, -1)), new("inside", Side(0.28, 1)) }, DiscoveryOptions.Raid());
+        var pier = found.FindAll(s => s.Core.Contains(s.Frame.Project(new Vec3(0, 2.1, 4))));
+        Check(pier.Count == 1 && pier[0].Edges[0] == PanelEdge.Open && pier[0].Edges[1] == PanelEdge.Open, $"discovery: a pier between two windows breaks ({pier.Count} of {found.Count})");
     }
 
     private static SurfaceMesh Room(string name, double x0, double x1, double y0, double y1, double z0, double z1, Func<double, double, double, Vec3> place, (double Z0, double Z1)? doorOnWest)

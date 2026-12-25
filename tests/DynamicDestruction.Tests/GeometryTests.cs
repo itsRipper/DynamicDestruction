@@ -527,7 +527,7 @@ internal static class GeometryTests
         return mesh;
     }
 
-    private static MeshData BoxMesh(Vec3 min, Vec3 max)
+    public static MeshData BoxMesh(Vec3 min, Vec3 max)
     {
         var mesh = Empty();
         var values = new VertexValues();

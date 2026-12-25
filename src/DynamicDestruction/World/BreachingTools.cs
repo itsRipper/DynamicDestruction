@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using BepInEx.Logging;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Pure.Debris;
@@ -7,6 +8,9 @@ using DynamicDestruction.Network;
 using DynamicDestruction.Pure.Walls;
 using EFT;
 using EFT.InputSystem;
+using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
@@ -22,7 +26,7 @@ internal sealed class BreachingTools
     private readonly DestructionAudio? _audio;
     private Vector3 _normal;
     private readonly ToolHands _hands;
-    private readonly RaycastHit[] _targetHits = new RaycastHit[32];
+    private readonly Il2CppStructArray<RaycastHit> _targetHits = new(32);
     private LiveWall? _pending, _placed, _waiting;
     private bool _pack;
     private float _waitUntil;
@@ -63,12 +67,19 @@ internal sealed class BreachingTools
     private bool _trigger;
     private readonly ChargeCues _cues = new();
 
-    private delegate bool Command(GamePlayerOwner __instance, ECommand __0, ref InputNode.ETranslateResult __result);
-    public static void Install(PatchSet patches) =>
-        patches.Prefix(PatchSet.Method(typeof(GamePlayerOwner), nameof(GamePlayerOwner.TranslateCommand), typeof(ECommand)),
-            new Command(Translate));
+    public static void Install() => new TranslateCommandPatch().Enable();
 
     // Consume the player's bound use command before EFT forwards it to the other hand.
+    private sealed class TranslateCommandPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(GamePlayerOwner), nameof(GamePlayerOwner.TranslateCommand), new[] { typeof(ECommand) });
+
+        [PatchPrefix]
+        private static bool Prefix(GamePlayerOwner __instance, ECommand __0, ref InputNode.ETranslateResult __result) =>
+            Translate(__instance, __0, ref __result);
+    }
+
     private static bool Translate(GamePlayerOwner __instance, ECommand __0, ref InputNode.ETranslateResult __result)
     {
         var tools = _active;
@@ -285,7 +296,8 @@ internal sealed class BreachingTools
                     if (!_stroke.Owns(hit.collider) || (hit.point - _tip).sqrMagnitude < 0.0001f) return;
                 }
             }
-            var wall = _walls.Contact(hit.point, hit.normal, hit.collider, true);
+            var wall = _walls.Contact(hit.point, hit.normal, hit.collider, true,
+                !charge ? null : _pack ? ImpactSource.Pack : ImpactSource.Charge);
             if (wall == null || !charge && _stroke != null && wall != _stroke) { if (charge) Cancel(); return; }
             if (_waiting != null && (Time.time > _waitUntil || _waiting != wall || (hit.point - _waitPoint).sqrMagnitude > 0.0324f))
             {

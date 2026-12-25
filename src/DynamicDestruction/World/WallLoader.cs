@@ -154,7 +154,7 @@ internal sealed class WallLoader
             {
                 var fingerprint = slot.Fingerprint;
                 var asset = library.Load(fingerprint.Name, fingerprint.VertexCount, fingerprint.SubMeshCount, out var detail,
-                    (UnityMeshes.Vec(fingerprint.Bounds.center), UnityMeshes.Vec(fingerprint.Bounds.extents)), slot.Address);
+                    (fingerprint.Center, fingerprint.Extents), slot.Address);
                 var data = asset != null ? MeshData.FromAsset(asset) : null;
                 if (data != null && asset!.Packed && fingerprint.Layout != null && !fingerprint.Layout.SameAs(data.Layout))
                     data = data.Repack(fingerprint.Layout);

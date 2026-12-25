@@ -22,6 +22,11 @@ public static class SlabDefinitions
             Thickness = Math.Round(slab.Thickness, 4),
             Region = Points(slab.Region),
             CoreRegion = Points(slab.Core),
+            Edges = slab.Edges,
+            Doors = slab.Doors,
+            Ground = slab.Ground,
+            GroundFrom = slab.Core.Bounds().Min.U,
+            GroundStep = slab.Ground.Length == 0 ? 0 : (slab.Core.Bounds().Max.U - slab.Core.Bounds().Min.U) / slab.Ground.Length,
             Shells = Shells(slab),
         };
         definition.Damage.SnapToFloor = slab.Kind == SlabKind.Wall;
@@ -38,7 +43,7 @@ public static class SlabDefinitions
         if (Math.Abs(n.Y) > 0.001 && Math.Abs(n.Y) < 0.99999999)
             heading = string.Format(CultureInfo.InvariantCulture, "s{0:0.000}_{1:0.000}_{2:0.000}", n.X, n.Y, n.Z);
         var depth = slab.Frame.Origin.Dot(n);
-        var (min, _) = slab.Region.Bounds();
+        var min = slab.Anchor;
         return string.Format(CultureInfo.InvariantCulture, "{0}.auto.{1}{2}.d{3:0.00}.u{4:0.0}.v{5:0.0}",
             prefix, slab.Kind == SlabKind.Floor ? "f" : "w", heading, depth, min.U, min.V);
     }

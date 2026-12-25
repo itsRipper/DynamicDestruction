@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using DynamicDestruction.Diagnostics;
 using System.Threading;
 using BepInEx.Logging;
@@ -11,6 +12,8 @@ using DynamicDestruction.Pure.Walls;
 using HarmonyLib;
 using Koenigz.PerfectCulling;
 using Koenigz.PerfectCulling.EFT;
+using SPTushonka.Reflection.Patching;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
@@ -31,9 +34,6 @@ internal sealed class BreachVisibility
     private const float StatsIntervalSeconds = 10f;
     private const int SafetyNetFrames = 30;
 
-    private static readonly AccessTools.FieldRef<PerfectCullingCrossSceneGroup, FastArray<ushort>> QueueDeactivate =
-        AccessTools.FieldRefAccess<PerfectCullingCrossSceneGroup, FastArray<ushort>>("_queueDeactivate");
-
     private static BreachVisibility? _current;
     private static int _reenabled;
     private static int _filtered;
@@ -49,13 +49,13 @@ internal sealed class BreachVisibility
     private readonly List<HalfSpace> _planes = new(16);
     private readonly List<int> _added = new();
     private readonly List<int> _removed = new();
-    private readonly Action<PerfectCullingCrossSceneGroup, ushort[], int> _collect;
+    private readonly CullingBake.Sink _collect;
     private BreachSelector? _selector;
     private ForcedSet? _set;
     private CullingBake? _bake;
     private string _bakeState = "not-opened";
     private bool _prepared;
-    private readonly Plane[] _frustum = new Plane[6];
+    private readonly Il2CppStructArray<Plane> _frustum = new(6);
     private long _holdKey;
     private int _heldOut;
     private System.Threading.Tasks.Task<List<List<(int Cell, WallBox Box)>>>? _cellScan;
@@ -136,13 +136,18 @@ internal sealed class BreachVisibility
 
     public int ForcedCount => _set?.Count ?? 0;
 
-    public static void Install(PatchSet patches)
+    public static void Install() => new UpdateSwitchQueuesPatch().Enable();
+
+    private sealed class UpdateSwitchQueuesPatch : ModulePatch
     {
-        var target = PatchSet.Method(typeof(PerfectCullingCrossSceneGroup), nameof(PerfectCullingCrossSceneGroup.UpdateSwitchQueues));
-        // Touch the field accessor now so a renamed field fails at load, not in raid.
-        if (QueueDeactivate == null) throw new MissingFieldException(nameof(PerfectCullingCrossSceneGroup), "_queueDeactivate");
-        patches.Prefix(target, new Action<PerfectCullingCrossSceneGroup>(UpdateSwitchQueuesPrefix));
-        patches.Postfix(target, new Action<PerfectCullingCrossSceneGroup>(UpdateSwitchQueuesPostfix));
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.DeclaredMethod(typeof(PerfectCullingCrossSceneGroup), nameof(PerfectCullingCrossSceneGroup.UpdateSwitchQueues));
+
+        [PatchPrefix]
+        private static void Prefix(PerfectCullingCrossSceneGroup __instance) => FilterDeactivations(__instance);
+
+        [PatchPostfix]
+        private static void Postfix(PerfectCullingCrossSceneGroup __instance) => Reenable(__instance);
     }
 
     public void Activate() => _current = this;
@@ -541,12 +546,11 @@ internal sealed class BreachVisibility
         return cells == 0 ? null : result;
     }
 
-    private void Collect(PerfectCullingCrossSceneGroup group, ushort[] indices, int count)
+    private void Collect(PerfectCullingCrossSceneGroup group, ReadOnlySpan<ushort> indices)
     {
         if (_collecting == null || !_groups.TryGetValue(group, out var force)) return;
-        for (var index = 0; index < count; index++)
+        foreach (var bakeIndex in indices)
         {
-            var bakeIndex = indices[index];
             if (bakeIndex >= force.EntryOf.Length) continue;
             var id = force.EntryOf[bakeIndex];
             if (id < 0 || _stamp[id] == _stampId) continue;
@@ -591,9 +595,12 @@ internal sealed class BreachVisibility
         foreach (var group in _pendingRecompute)
         {
             if (group == null) { _recomputed.Add(group!); continue; }
-            if (!Monitor.TryEnter(group.lockUpdateVisibilityQueues)) continue;
+            // The culling worker holds the game's own monitor; .NET's Monitor would only lock the wrapper object, and a
+            // recompute during the worker's pass queues visible groups for deactivation.
+            var gate = group.lockUpdateVisibilityQueues;
+            if (!Il2CppSystem.Threading.Monitor.TryEnter(gate)) continue;
             try { group.RecomputeSwitchQueuesMT(); }
-            finally { Monitor.Exit(group.lockUpdateVisibilityQueues); }
+            finally { Il2CppSystem.Threading.Monitor.Exit(gate); }
             _recomputed.Add(group);
         }
         foreach (var group in _recomputed) _pendingRecompute.Remove(group);
@@ -619,14 +626,14 @@ internal sealed class BreachVisibility
     // Patches run on the main thread inside UpdateSwitchQueuesMT's lock.
 
     // Forced groups leave the deactivation queue (a stack, compacted in place).
-    private static void UpdateSwitchQueuesPrefix(PerfectCullingCrossSceneGroup __instance)
+    private static void FilterDeactivations(PerfectCullingCrossSceneGroup group)
     {
         var current = _current;
         if (current == null || current._forcedTotal == 0) return;
         try
         {
-            if (!current._groups.TryGetValue(__instance, out var force) || force.Forced == 0) return;
-            var queue = QueueDeactivate(__instance);
+            if (!current._groups.TryGetValue(group, out var force) || force.Forced == 0) return;
+            var queue = group._queueDeactivate;
             if (queue == null || queue.Count == 0) return;
             var buffer = queue.Buffer;
             var count = queue.Count;
@@ -651,17 +658,17 @@ internal sealed class BreachVisibility
     }
 
     // Safety net; the re-enable counter should stay at 0.
-    private static void UpdateSwitchQueuesPostfix(PerfectCullingCrossSceneGroup __instance)
+    private static void Reenable(PerfectCullingCrossSceneGroup group)
     {
         var current = _current;
         if (current == null || current._forcedTotal == 0) return;
         try
         {
-            if (!current._groups.TryGetValue(__instance, out var force) || force.Forced == 0) return;
+            if (!current._groups.TryGetValue(group, out var force) || force.Forced == 0) return;
             var frame = Time.frameCount;
             if (frame - force.CheckedFrame < SafetyNetFrames) return;
             force.CheckedFrame = frame;
-            var groups = __instance.bakeGroups;
+            var groups = group.bakeGroups;
             var flags = force.Flags;
             for (var index = 0; index < flags.Length; index++)
             {

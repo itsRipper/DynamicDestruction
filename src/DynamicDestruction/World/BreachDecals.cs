@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using BepInEx.Logging;
 using DeferredDecals;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Geometry;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using Batch = DeferredDecals.DeferredDecalRenderer.ManagedMesh;
 
@@ -24,12 +27,17 @@ internal sealed class BreachDecals
         _active = this;
     }
 
-    public static void Install(PatchSet patches) =>
-        patches.Postfix(PatchSet.Method(typeof(DeferredDecalRenderer), nameof(DeferredDecalRenderer.AddCubeToMesh),
-            typeof(Vector3), typeof(Vector3), typeof(Batch), typeof(DeferredDecalRenderer.SingleDecal), typeof(float)),
-            new Action<Batch>(Observe));
+    public static void Install() => new AddCubePatch().Enable();
 
-    private static void Observe(Batch __2) => _active?._batches.Add(__2);
+    private sealed class AddCubePatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(DeferredDecalRenderer),
+            nameof(DeferredDecalRenderer.AddCubeToMesh),
+            new[] { typeof(Vector3), typeof(Vector3), typeof(Batch), typeof(DeferredDecalRenderer.SingleDecal), typeof(float) });
+
+        [PatchPostfix]
+        private static void Postfix(Batch __2) => _active?._batches.Add(__2);
+    }
 
     public void ClearOpening(LiveWall wall, List<ConvexPolygon2> holes)
     {

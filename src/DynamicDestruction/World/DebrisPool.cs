@@ -4,6 +4,7 @@ using BepInEx.Logging;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Debris;
 using DynamicDestruction.Pure.Geometry;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Random = System.Random;
@@ -40,14 +41,14 @@ internal sealed class DebrisPool
     private readonly DebrisSlots _slots;
     private readonly Chunk?[] _chunks;
     private readonly Dictionary<(int, int), Mesh> _meshes = new();
-    private readonly Dictionary<DebrisMaterial, PhysicMaterial> _physics = new();
+    private readonly Dictionary<DebrisMaterial, PhysicsMaterial> _physics = new();
     private readonly List<int> _expired = new();
     private readonly Random _rotation = new(5);
     private GameObject? _root;
     private int _spawned;
     private int _supportCursor;
     private int _unsupported;
-    private readonly Collider[] _overlaps = new Collider[32];
+    private readonly Il2CppReferenceArray<Collider> _overlaps = new(32);
     // A piece leaves its wall through the cut it was part of. Its own wall's colliders are ignored for
     // this long: a slab fits its hole within a centimetre and jammed in the rim or between the faces,
     // hanging in place until it expired.
@@ -362,7 +363,7 @@ internal sealed class DebrisPool
         mesh.normals = normals;
         mesh.uv = uvs;
         mesh.colors32 = colors;
-        mesh.SetTriangles(triangles, 0);
+        mesh.triangles = triangles.ToArray();
         mesh.RecalculateTangents();
         mesh.RecalculateBounds();
     }
@@ -599,21 +600,21 @@ internal sealed class DebrisPool
         mesh.RecalculateBounds();
         // Stays readable: the convex collider is cooked from it (once, here, not per spawn).
         mesh.UploadMeshData(false);
-        UnityEngine.Physics.BakeMesh(mesh.GetInstanceID(), true);
+        UnityEngine.Physics.BakeMesh(mesh.GetEntityId(), true);
         _meshes[key] = mesh;
         return mesh;
     }
 
-    private PhysicMaterial Physics(DebrisProfile profile)
+    private PhysicsMaterial Physics(DebrisProfile profile)
     {
         if (_physics.TryGetValue(profile.Material, out var material) && material != null) return material;
-        material = new PhysicMaterial("DD_Debris_" + profile.Material)
+        material = new PhysicsMaterial("DD_Debris_" + profile.Material)
         {
             bounciness = (float)profile.Bounciness,
             dynamicFriction = (float)profile.Friction,
             staticFriction = (float)profile.Friction,
-            bounceCombine = PhysicMaterialCombine.Minimum,
-            frictionCombine = PhysicMaterialCombine.Average,
+            bounceCombine = PhysicsMaterialCombine.Minimum,
+            frictionCombine = PhysicsMaterialCombine.Average,
         };
         _physics[profile.Material] = material;
         return material;
@@ -622,6 +623,8 @@ internal sealed class DebrisPool
 
 internal sealed class DebrisContact : MonoBehaviour
 {
+    public DebrisContact(System.IntPtr pointer) : base(pointer) { }
+
     public DebrisPool? Pool;
     public int Slot;
 

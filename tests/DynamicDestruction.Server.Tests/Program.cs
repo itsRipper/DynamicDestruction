@@ -11,7 +11,7 @@ using var items = JsonDocument.Parse(File.ReadAllBytes(System.IO.Path.Combine(da
 var stock = File.ReadAllText(System.IO.Path.Combine(database, "traders", Supplies.Prapor, "assort.json"));
 var assort = JsonSerializer.Deserialize<TraderAssort>(stock, options)!;
 var tools = Supplies.Tools();
-if (tools[1].ParentId != tools[0].ParentId || tools[1].OverrideProperties?.Prefab != null) throw new Exception("BT-43 must be a knife on its native prefab");
+if (tools[1].OverrideProperties?.Prefab != null) throw new Exception("BT-43 must keep its native prefab");
 if (tools.Single(t => t.NewId == "693f43d6e781af92b311d103").OverrideProperties?.Prefab?.Path != "dynamicdestruction/dd_c4.bundle") throw new Exception("Missing charge prefab");
 foreach (var tool in tools)
 {
@@ -48,10 +48,14 @@ foreach (var (template, price) in expected)
         throw new Exception("Bad offer for " + template);
     Console.WriteLine($"Prapor LL1 {template} {price} RUB");
 }
-var hammer = items.RootElement.GetProperty(tools[0].ItemTplToClone.ToString());
 var inventory = items.RootElement.EnumerateObject().Single(x => x.Value.GetProperty("_name").GetString() == "Default Inventory");
 var slot = inventory.Value.GetProperty("_props").GetProperty("Slots").EnumerateArray()
     .Single(s => s.GetProperty("_name").GetString() == "Scabbard");
-if (!slot.GetProperty("_props").GetProperty("filters")[0].GetProperty("Filter").EnumerateArray()
-    .Any(f => f.GetString() == hammer.GetProperty("_parent").GetString())) throw new Exception("Hammer slot restriction");
+var accepted = slot.GetProperty("_props").GetProperty("filters")[0].GetProperty("Filter").EnumerateArray().Select(f => f.GetString()).ToHashSet();
+foreach (var tool in tools.Take(2))
+{
+    var category = tool.ParentId.ToString();
+    while (category != "" && !accepted.Contains(category)) category = items.RootElement.GetProperty(category).GetProperty("_parent").GetString()!;
+    if (category == "") throw new Exception("Melee slot rejects " + tool.NewItemName);
+}
 Console.WriteLine("Server stock round trip, repeat registration, missing template and melee slot checks passed");

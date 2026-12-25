@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using AnimationSystem;
 using BepInEx.Logging;
 using Comfort.Common;
@@ -7,6 +8,8 @@ using Diz.Resources;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using EFT;
+using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
@@ -76,12 +79,27 @@ internal static class HammerSlam
 
     public static bool Busy => _started >= 0;
 
-    public static void Install(PatchSet patches, ManualLogSource log)
+    public static void Install(ManualLogSource log)
     {
         _log = log;
-        patches.Prefix(PatchSet.Method(typeof(Player), nameof(Player.LateUpdate)), new Action<Player>(AfterAnimators));
-        patches.Prefix(PatchSet.Method(typeof(BaseSoundPlayer), nameof(BaseSoundPlayer.PlayClip), typeof(AudioClip), typeof(int), typeof(float)),
-            new Func<BaseSoundPlayer, bool>(NoKnifeSound));
+        new LateUpdatePatch().Enable();
+        new PlayClipInternalPatch().Enable();
+    }
+
+    private sealed class LateUpdatePatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(Player), nameof(Player.LateUpdate));
+
+        [PatchPrefix]
+        private static void Prefix(Player __instance) => AfterAnimators(__instance);
+    }
+
+    private sealed class PlayClipInternalPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() => AccessTools.DeclaredMethod(typeof(BaseSoundPlayer), nameof(BaseSoundPlayer.PlayClipInternal));
+
+        [PatchPrefix]
+        private static bool Prefix(BaseSoundPlayer __instance) => NoKnifeSound(__instance);
     }
 
     public static void Begin(Player player)
@@ -167,9 +185,9 @@ internal static class HammerSlam
 
     // Player.LateUpdate is the first point after Unity's animator pass and before EFT's IK, fingers and
     // procedural animation (VisualPass), so the pose is read like the rig's own animation.
-    private static void AfterAnimators(Player __instance)
+    private static void AfterAnimators(Player player)
     {
-        if (__instance != _player) return;
+        if (_player == null || player != _player) return;
         if (_player.HandsController is not Player.KnifeController knife || knife.Item?.StringTemplateId != ToolIds.Hammer)
         {
             if (_knife != null) Release();

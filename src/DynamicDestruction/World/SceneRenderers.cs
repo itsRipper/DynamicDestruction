@@ -1,5 +1,5 @@
+using System;
 using System.Collections.Generic;
-using BepInEx.Bootstrap;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -28,17 +28,18 @@ internal static class SceneRenderers
         public string? Material { get; }
     }
 
-    private const string HeadlessGuid = "com.fika.headless";
+    private const string HeadlessAssembly = "Fika.Headless";
     private static readonly Dictionary<MeshFilter, Facts> Kept = new();
     private static readonly List<MeshFilter> Gone = new();
 
     public static bool Stripped { get; private set; }
     public static int Count => Kept.Count;
 
-    // From Start: BepInEx lists a plugin only once it is loaded.
+    // From Start, when every plugin is loaded. Not from BepInEx's plugin list: Fika.Headless 2.0.0 throws in the last line
+    // of its Load on SPT 5.0 (PlayerPrefs), is dropped from that list and runs all the same.
     public static void Install()
     {
-        if (Stripped || !Chainloader.PluginInfos.ContainsKey(HeadlessGuid)) return;
+        if (Stripped || !Array.Exists(AppDomain.CurrentDomain.GetAssemblies(), assembly => assembly.GetName().Name == HeadlessAssembly)) return;
         Stripped = true;
         SceneManager.sceneLoaded += Keep;
         SceneManager.sceneUnloaded += Forget;
@@ -90,7 +91,7 @@ internal static class SceneRenderers
     {
         foreach (var root in scene.GetRootGameObjects())
             foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
-                if (renderer.TryGetComponent<MeshFilter>(out var filter)) Kept[filter] = Describe(renderer);
+                if (renderer.GetComponent<MeshFilter>() is { } filter && filter != null) Kept[filter] = Describe(renderer);
     }
 
     private static void Forget(Scene scene)

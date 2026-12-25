@@ -1,37 +1,36 @@
 using BepInEx;
-using UnityEngine;
+using BepInEx.Unity.IL2CPP;
+using SPTushonka.Reflection.Patching;
 
 namespace DynamicDestruction.Framework;
 
-public abstract class ModPlugin : BaseUnityPlugin
+public abstract class ModPlugin : BasePlugin
 {
     protected FeatureHost Features { get; private set; } = null!;
-    protected PatchSet Patches { get; private set; } = null!;
 
     protected virtual string SupportedBuild => SupportedGame.VerifiedBuild;
 
     protected abstract void Configure();
 
-    private void Awake()
+    public sealed override void Load()
     {
-        if (!SupportedGame.Check(Logger, SupportedBuild))
-        {
-            enabled = false;
-            return;
-        }
-        Patches = new PatchSet(Info.Metadata.GUID);
-        Features = new FeatureHost(Logger);
-        Configure();
-        Logger.LogInfo(TraceLine.Format("FND_PLUGIN_READY", ("guid", Info.Metadata.GUID), ("version", Info.Metadata.Version)));
+        if (!SupportedGame.Check(Log, SupportedBuild)) return;
+        var metadata = MetadataHelper.GetMetadata(this);
+        Features = new FeatureHost(Log);
+        var driver = AddComponent<ModDriver>();
+        try { Configure(); }
+        finally { ModulePatch.Summarise(metadata.Name); }
+        // Only now: a mod whose Configure failed must not run half configured.
+        driver.Plugin = this;
+        Log.LogInfo(TraceLine.Format("FND_PLUGIN_READY", ("guid", metadata.GUID), ("version", metadata.Version)));
     }
 
-    protected virtual void Update() => Features.Update(Time.deltaTime);
+    // The first frame: every plugin is loaded.
+    internal virtual void Start() { }
 
-    // Unity calls only the most derived OnDestroy, so a derived plugin must override and call this.
-    protected virtual void OnDestroy()
-    {
-        if (Features == null) return;
-        Features.Shutdown();
-        Patches.Dispose();
-    }
+    internal virtual void Update() => Features.Update(UnityEngine.Time.deltaTime);
+
+    internal virtual void LateUpdate() { }
+
+    internal virtual void Shutdown() => Features.Shutdown();
 }

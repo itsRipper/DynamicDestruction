@@ -17,6 +17,8 @@ internal sealed class ChargeCues
     private AudioSource? _shots, _loop;
     private Light? _glow, _flash;
     private ParticleSystem? _sparks;
+    private const float SparkRate = 160;
+    private float _sparksDue;
     private Transform? _sparkPoint;
     private bool _pack;
     private float _armedAt, _deadline, _nextBeep, _flashUntil;
@@ -126,7 +128,22 @@ internal sealed class ChargeCues
         }
         if (_sparkPoint == null) return;
         _flashUntil = now + 0.1f;
+        if (_sparks != null) Spit(_sparks, _sparkPoint.position);
         if (_flash != null) _flash.range = 0.6f + 0.4f * Mathf.PerlinNoise(now * 23f, 0.5f);
+    }
+
+    // The shape module is stripped from the game, so each spark gets its place on a 3 mm sphere and its direction here.
+    private void Spit(ParticleSystem sparks, Vector3 origin)
+    {
+        for (_sparksDue += SparkRate * Time.deltaTime; _sparksDue >= 1; _sparksDue--)
+        {
+            var direction = Random.onUnitSphere;
+            sparks.Emit(new ParticleSystem.EmitParams
+            {
+                position = origin + direction * (0.003f * Mathf.Pow(Random.value, 1 / 3f)),
+                velocity = direction * Random.Range(0.4f, 1.6f)
+            }, 1);
+        }
     }
 
     private static Light? Lamp(Transform charge, string point, Color colour, float range, float intensity)
@@ -170,16 +187,12 @@ internal sealed class ChargeCues
         main.loop = true;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
         main.startLifetime = new ParticleSystem.MinMaxCurve(0.12f, 0.35f);
-        main.startSpeed = new ParticleSystem.MinMaxCurve(0.4f, 1.6f);
         main.startSize = new ParticleSystem.MinMaxCurve(0.004f, 0.009f);
         main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.8f, 0.4f), new Color(1f, 0.45f, 0.12f));
         main.gravityModifier = 0.6f;
         main.maxParticles = 120;
         var emission = sparks.emission;
-        emission.rateOverTime = 160;
-        var shape = sparks.shape;
-        shape.shapeType = ParticleSystemShapeType.Sphere;
-        shape.radius = 0.003f;
+        emission.enabled = false;
         var renderer = host.GetComponent<ParticleSystemRenderer>();
         renderer.sharedMaterial = material;
         renderer.renderMode = ParticleSystemRenderMode.Stretch;

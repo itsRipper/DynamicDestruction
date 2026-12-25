@@ -4,6 +4,7 @@ using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Network;
 using DynamicDestruction.Pure.Walls;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
@@ -33,7 +34,7 @@ internal sealed partial class WallSession
     }
 
     private readonly List<WallEvent> _remote = new();
-    private readonly RaycastHit[] _probeHits = new RaycastHit[8];
+    private readonly Il2CppStructArray<RaycastHit> _probeHits = new(8);
     // Contact patches whose surface is missing here, with their events in host order, so that they do not hold up
     // the other walls. Tried again regularly.
     private readonly Dictionary<string, List<WallEvent>> _parked = new();
@@ -158,7 +159,7 @@ internal sealed partial class WallSession
     private LiveWall? Resolve(StrikeRequest request)
     {
         if (HitWall(request.Position, request.Normal, out var collider) &&
-            Contact(request.Position, request.Normal, collider!, allowDoor: true) is { } hit) return hit;
+            Contact(request.Position, request.Normal, collider!, allowDoor: true, charge: request.Source.Placed() ? request.Source : null) is { } hit) return hit;
         return Known(request.WallId) is { } known && known.Takes(request.Position) ? known : null;
     }
 

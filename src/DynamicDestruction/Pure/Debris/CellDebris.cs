@@ -56,7 +56,7 @@ public static class CellDebris
 
     // drop: pieces that came loose rather than blew out; they mostly fall.
     public static List<SlabPiece> Plan(WallDefinition wall, DebrisProfile profile, IReadOnlyList<ConvexPolygon2> outlines, Vec3 blast, double strength, bool drop,
-        int maxPieces, ulong seed, DebrisSkin? skin = null)
+        int maxPieces, ulong seed, DebrisSkin? skin = null, Func<Vec3, bool>? gone = null)
     {
         var pieces = new List<SlabPiece>();
         if (maxPieces <= 0 || outlines.Count == 0) return pieces;
@@ -86,6 +86,7 @@ public static class CellDebris
             if (outline.Area < 0.002) continue;
             var centre2 = outline.Centroid();
             var centre = frame.World(centre2, wall.Thickness / 2);
+            if (gone != null && gone(centre)) continue;
             var count = outline.Count;
             var front = new Vec3[count];
             var back = new Vec3[count];

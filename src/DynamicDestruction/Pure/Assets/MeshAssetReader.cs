@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace DynamicDestruction.Pure.Assets;
 
-// Fixed Unity 2022.3 player field order (no type tree), taken from the 2022.3 type tree as UnityPy uses it and
+// Fixed Unity 6000.5 player field order (no type tree), taken from the type tree the 6000.5.7f1 editor writes and
 // checked by the game-data tests: every byte of the object must be consumed.
 public static class MeshAssetReader
 {
@@ -111,9 +111,16 @@ public static class MeshAssetReader
         var streamOffset = r.U64();
         var streamSize = r.U32();
         var streamPath = r.AlignedString();
-        if (r.Position != data.Length)
-            throw new FormatException("Mesh " + name + " layout mismatch: read " + r.Position + " of " + data.Length + " bytes (not a Unity 2022.3 Mesh?).");
 
+        r.F32();
+        r.F32(); // m_LodSelectionCurve
+        var lodLevels = r.I32();
+        var lodSubMeshes = r.Count(4);
+        for (var index = 0; index < lodSubMeshes; index++) SkipArray(r, 8);
+        if (r.Position != data.Length)
+            throw new FormatException("Mesh " + name + " layout mismatch: read " + r.Position + " of " + data.Length + " bytes (not a Unity 6000.5 Mesh?).");
+
+        if (lodLevels > 1) throw new NotSupportedException("Mesh " + name + " stores " + lodLevels + " LOD levels in one index buffer.");
         foreach (var subMesh in subMeshes)
             if (subMesh.Topology != 0) throw new NotSupportedException("Mesh " + name + " has a non-triangle sub-mesh (topology " + subMesh.Topology + ").");
 

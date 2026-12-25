@@ -436,7 +436,7 @@ internal sealed partial class WallSession
                 var filter = renderer.GetComponent<MeshFilter>();
                 _log.LogInfo(TraceLine.Format("DD_CULL", ("wall", wall.Id), ("renderer", renderer.name), ("active", renderer.gameObject.activeInHierarchy),
                     ("enabled", renderer.enabled), ("forceOff", renderer.forceRenderingOff), ("visible", renderer.isVisible),
-                    ("replaced", filter != null && filter.sharedMesh != null && !ReferenceEquals(filter.sharedMesh, Original(wall, filter)))));
+                    ("replaced", filter != null && filter.sharedMesh != null && filter.sharedMesh != Original(wall, filter))));
             }
         }
         _log.LogInfo(TraceLine.Format("DD_WALLS_STATE", ("walls", _walls.Count), ("dormant", dormant), ("ready", ready), ("failed", failed), ("withHoles", open),

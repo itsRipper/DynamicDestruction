@@ -110,11 +110,16 @@ public static class WallFit
         // 1. Parallel faces over the region near the slab, per part.
         var faces = new List<Face>();
         var partArea = new double[parts.Count];
+        // Faces of any direction inside the slab: the lining of a window belongs to the wall, whichever mesh it is in.
+        var innerArea = new double[parts.Count];
+        var hung = new bool[parts.Count];
         for (var index = 0; index < parts.Count; index++)
         {
             var part = parts[index];
             var mesh = part.Source;
             var mirrored = part.LocalToWorld.Determinant < 0;
+            hung[index] = !floor && Hung(part, frame, thickness);
+            if (hung[index]) continue;
             foreach (var indices in mesh.SubMeshes)
                 for (var at = 0; at + 2 < indices.Count; at += 3)
                 {
@@ -135,6 +140,8 @@ public static class WallFit
                     var length = cross.Length;
                     if (length < 1e-10) continue;
                     var alignment = cross.Dot(frame.Normal) / length * (mirrored ? -1 : 1);
+                    if (!floor && Uses(part, PartRole.Visual) && Math.Min(da, Math.Min(db, dc)) > -tolerance && Math.Max(da, Math.Max(db, dc)) < thickness + tolerance &&
+                        region.Contains(new Point2((pa.U + pb.U + pc.U) / 3, (pa.V + pb.V + pc.V) / 3))) innerArea[index] += length / 2;
                     if (Math.Abs(alignment) < NormalCos) continue;
                     var area = Clipped(region, pa, pb, pc);
                     if (area <= 0) continue;
@@ -145,7 +152,8 @@ public static class WallFit
         }
         var selected = new bool[parts.Count];
         var minPartArea = Math.Min(0.05, 0.02 * regionArea);
-        for (var index = 0; index < parts.Count; index++) selected[index] = partArea[index] >= minPartArea;
+        for (var index = 0; index < parts.Count; index++)
+            selected[index] = !hung[index] && (partArea[index] >= minPartArea || innerArea[index] >= minPartArea);
 
         // 2. Planes (merged depth buckets) per facing, with area per role.
         var planes = Planes(faces, parts, selected);
@@ -236,6 +244,7 @@ public static class WallFit
         };
         foreach (var kept in selected)
             if (kept) result.SelectedParts++;
+        MeasureOpenings(fitted, parts, selected);
         var materialFound = WallMaterials.Dominant(votes);
         if (materialFound != null) result.MaterialSource = "ballistic";
         else if ((materialFound = WallMaterials.Dominant(visualVotes)) != null) result.MaterialSource = "visual";
@@ -263,6 +272,106 @@ public static class WallFit
         else if (fitted.Shells.Count == 0)
             result.Problem = "no shell";
         return result;
+    }
+
+    // A small object fixed to the wall, most of it in front of the face. Cut with the wall, the rest would hang in the air;
+    // left alone, AttachedProps takes it down whole.
+    private static bool Hung(SurgeryPart part, WallFrame frame, double thickness)
+    {
+        const double size = 2.5, clear = 0.1;
+        double inside = 0, total = 0, near = double.MaxValue, far = double.MinValue;
+        var (min, max) = (new Point2(double.MaxValue, double.MaxValue), new Point2(double.MinValue, double.MinValue));
+        var mesh = part.Source;
+        foreach (var sub in mesh.SubMeshes)
+            for (var t = 0; t + 2 < sub.Count; t += 3)
+            {
+                var a = part.LocalToWorld.Point(mesh.Position(sub[t]));
+                var b = part.LocalToWorld.Point(mesh.Position(sub[t + 1]));
+                var c = part.LocalToWorld.Point(mesh.Position(sub[t + 2]));
+                foreach (var p in new[] { a, b, c })
+                {
+                    var q = frame.Project(p);
+                    var depth = frame.Depth(p);
+                    min = new Point2(Math.Min(min.U, q.U), Math.Min(min.V, q.V));
+                    max = new Point2(Math.Max(max.U, q.U), Math.Max(max.V, q.V));
+                    near = Math.Min(near, depth);
+                    far = Math.Max(far, depth);
+                }
+                if (max.U - min.U > size || max.V - min.V > size || far - near > size) return false;
+                var area = (b - a).Cross(c - a).Length;
+                var middle = (frame.Depth(a) + frame.Depth(b) + frame.Depth(c)) / 3;
+                total += area;
+                if (middle > -0.02 && middle < thickness + 0.02) inside += area;
+            }
+        return total > 0 && far - near > clear && (near < -clear || far > thickness + clear) && inside < 0.5 * total;
+    }
+
+    // Discovery works in cells of 20 cm: follow the wall's faces from each open side to where they end.
+    private static void MeasureOpenings(WallDefinition wall, IReadOnlyList<SurgeryPart> parts, bool[] selected)
+    {
+        if (Array.IndexOf(wall.Edges, PanelEdge.Open) < 0) return;
+        const double limit = 0.25, step = 0.01;
+        const int rows = 9;
+        var frame = wall.Frame();
+        var (min, max) = wall.RegionPolygon().Bounds();
+        var (coreMin, coreMax) = wall.CoreRegionPolygon().Bounds();
+        var faces = new List<(Point2 A, Point2 B, Point2 C)>();
+        for (var index = 0; index < parts.Count; index++)
+        {
+            if (!selected[index] || !Uses(parts[index], PartRole.MovementCollider)) continue;
+            var mesh = parts[index].Source;
+            var world = parts[index].LocalToWorld;
+            foreach (var sub in mesh.SubMeshes)
+                for (var t = 0; t + 2 < sub.Count; t += 3)
+                {
+                    var a = world.Point(mesh.Position(sub[t]));
+                    var b = world.Point(mesh.Position(sub[t + 1]));
+                    var c = world.Point(mesh.Position(sub[t + 2]));
+                    if (!OnFace(a) || !OnFace(b) || !OnFace(c)) continue;
+                    var (p, q, r) = (frame.Project(a), frame.Project(b), frame.Project(c));
+                    if (Math.Max(p.U, Math.Max(q.U, r.U)) < min.U - limit || Math.Min(p.U, Math.Min(q.U, r.U)) > max.U + limit ||
+                        Math.Max(p.V, Math.Max(q.V, r.V)) < min.V - limit || Math.Min(p.V, Math.Min(q.V, r.V)) > max.V + limit) continue;
+                    faces.Add((p, q, r));
+                }
+        }
+        wall.OpenReach = new double[4];
+        for (var side = 0; side < 4; side++)
+        {
+            if (wall.Edge(side) != PanelEdge.Open) continue;
+            for (var row = 0; row < rows; row++)
+            {
+                var along = (row + 0.5) / rows;
+                Point2 At(double x) => side switch
+                {
+                    0 => new Point2(min.U - x, coreMin.V + (coreMax.V - coreMin.V) * along),
+                    1 => new Point2(max.U + x, coreMin.V + (coreMax.V - coreMin.V) * along),
+                    2 => new Point2(coreMin.U + (coreMax.U - coreMin.U) * along, min.V - x),
+                    _ => new Point2(coreMin.U + (coreMax.U - coreMin.U) * along, max.V + x),
+                };
+                var reach = 0.0;
+                while (reach < limit && Covered(At(reach + step / 2))) reach += step;
+                // A row that runs on lies beside the opening.
+                if (reach < limit) wall.OpenReach[side] = Math.Max(wall.OpenReach[side], reach);
+            }
+        }
+
+        bool OnFace(Vec3 p)
+        {
+            var depth = frame.Depth(p);
+            return Math.Abs(depth) < 0.02 || Math.Abs(depth - wall.Thickness) < 0.02;
+        }
+
+        bool Covered(Point2 p)
+        {
+            foreach (var (a, b, c) in faces)
+            {
+                var d1 = (b - a).Cross(p - a);
+                var d2 = (c - b).Cross(p - b);
+                var d3 = (a - c).Cross(p - c);
+                if (d1 >= 0 && d2 >= 0 && d3 >= 0 || d1 <= 0 && d2 <= 0 && d3 <= 0) return true;
+            }
+            return false;
+        }
     }
 
     // A ramp collider often encloses individual steps, and pipe clusters have no

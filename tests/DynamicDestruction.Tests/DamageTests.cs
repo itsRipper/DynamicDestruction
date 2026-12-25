@@ -163,6 +163,39 @@ internal static class DamageTests
         Check(curved.Holes.Count <= 10 && curved.IsOpenAt(new Point2(Math.Sin(1.5) * 0.9, 1.5 + Math.Cos(1.5) * 0.9)) &&
               !curved.IsOpenAt(new Point2(Math.Sin(1.5) * 0.75, 1.5 + Math.Cos(1.5) * 0.75)),
             "a long curved torch cut folds into few holes and keeps its kerf (" + curved.Holes.Count + ")");
+        // A gate cut on Customs, traced in game (T starts a stroke): folding merged retraced passes into a band several
+        // kerfs wide, and a scrap freed between two passes erased the bottom stroke.
+        const string gateCut =
+            "T-0.3467,-0.0142;-0.4044,-0.0123;-0.2794,-0.0003;-0.2284,0.0033;-0.4534,-0.0047;-0.5043,-0.0056;-0.546,-0.0044;" +
+            "-0.5794,-0.0614;-0.5893,-0.1108;-0.6056,-0.1509;-0.6232,-0.1933;-0.6504,-0.2429;-0.666,-0.295;-0.6747,-0.3705;" +
+            "-0.6758,-0.4469;-0.6754,-0.4928;-0.674,-0.5342;-0.6711,-0.5749;-0.6692,-0.6206;-0.7171,-0.6338;-0.7433,-0.684;" +
+            "-0.7547,-0.7369;-0.758,-0.7813;-0.672,-0.6993;-0.6092,-0.755;-0.58,-0.8007;-0.5548,-0.8665;-0.5496,-0.9133;" +
+            "-0.5213,-0.9969;-0.4866,-1.0696;-0.4672,-1.1384;-0.4129,-1.1709;-0.3462,-1.1556;-0.3343,-1.0926;-0.3275,-1.0198;" +
+            "-0.2629,-0.9846;-0.2128,-0.9907;T0.4878,-0.6801;0.44,-0.6769;0.3876,-0.6603;0.3585,-0.6132;0.4178,-0.574;" +
+            "0.4579,-0.5826;0.528,-0.6155;0.5233,-0.5517;0.4806,-0.4983;0.4565,-0.4579;0.4326,-0.4056;0.4097,-0.3608;" +
+            "0.3832,-0.3126;0.3656,-0.2722;0.3394,-0.2258;T0.198,-0.1459;0.1572,-0.1375;0.1127,-0.1314;0.0704,-0.1207;" +
+            "0.0204,-0.1043;-0.031,-0.093;-0.0984,-0.0948;-0.1683,-0.1034;-0.2078,-0.109;-0.2541,-0.1157;-0.3131,-0.1223;" +
+            "-0.3601,-0.1247;-0.3971,-0.1285;-0.419,-0.1383;-0.4324,-0.1454;-0.4431,-0.1507;-0.5074,-0.1659;T-0.2295,-0.0529;" +
+            "-0.3231,-0.1026;-0.3153,-0.1442;-0.2333,-0.1408;-0.1354,-0.0512;-0.0881,-0.0304;-0.1863,-0.118;-0.509,-0.1031;" +
+            "-0.1887,-0.1793;-0.1278,-0.1995;-0.0506,-0.2099;0.0119,-0.2129;0.0726,-0.2107;0.1267,-0.2062;0.1884,-0.1939;" +
+            "0.2974,-0.2097;0.3978,-0.2066;0.4291,-0.1609;0.3578,-0.156;0.295,-0.2637;0.2463,-0.2945;T-0.1321,-0.9351;-0.107,-0.8929";
+        var gate = TestWall();
+        gate.Thickness = 0.06;
+        gate.Region = new List<double[]> { new double[] { -1, -1.5 }, new double[] { 0.75, -1.5 }, new double[] { 0.75, 0.8 }, new double[] { -1, 0.8 } };
+        gate.Validate();
+        WallMaterials.Apply(gate, WallMaterials.SheetMetal);
+        var traced = new WallState(gate);
+        var tick = 0;
+        foreach (var step in gateCut.Split(';'))
+        {
+            var xy = step.TrimStart('T').Split(',');
+            traced.Apply(new WallImpact(new Point2(double.Parse(xy[0], System.Globalization.CultureInfo.InvariantCulture),
+                double.Parse(xy[1], System.Globalization.CultureInfo.InvariantCulture)), 0, ++tick,
+                step[0] == 'T' ? ImpactSource.Torch : ImpactSource.Trace, 0.075));
+        }
+        Check(!traced.IsOpenAt(new Point2(0.1, -0.3)) && !traced.IsOpenAt(new Point2(0.2, -0.3)) &&
+              traced.IsOpenAt(new Point2(-0.334, -1.09)) && traced.IsOpenAt(new Point2(-0.24, -0.99)) && !traced.IsOpenAt(new Point2(0, -0.6)),
+            "a traced gate cut keeps its kerf and every stroke");
 
         foreach (var (material, neck, falls) in new[] { (WallMaterials.Plaster, 0.15, true), (WallMaterials.Plaster, 0.4, false),
                      (WallMaterials.SheetMetal, 0.08, true), (WallMaterials.SheetMetal, 0.2, false) })

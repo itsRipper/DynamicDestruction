@@ -1,8 +1,10 @@
 using BepInEx.Configuration;
 using Comfort.Common;
 using DynamicDestruction.Pure.Audio;
+using DynamicDestruction.Pure.Debris;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
-using Effects = Systems.Effects.Effects;
+using Effects = Il2CppSystems.Effects.Effects;
 
 namespace DynamicDestruction.World;
 
@@ -24,6 +26,9 @@ internal sealed class TorchFlame
     private Transform? _prop;
     private GameObject? _root;
     private ParticleSystem? _jet;
+    // Additive: overlapping particles add up to white, so few, small and dim ones.
+    private readonly FlameJet _flame = new();
+    private readonly Il2CppStructArray<ParticleSystem.Particle> _particles = new(FlameJet.Capacity);
     private Light? _light;
     private bool _lit;
 
@@ -50,28 +55,11 @@ internal sealed class TorchFlame
         main.playOnAwake = false;
         main.loop = true;
         main.simulationSpace = ParticleSystemSimulationSpace.Local;
-        // Additive: overlapping particles add up to white, so few, small and dim ones.
-        main.startLifetime = new ParticleSystem.MinMaxCurve(0.04f, 0.06f);
-        main.startSpeed = new ParticleSystem.MinMaxCurve(1.2f, 1.6f);
-        main.startSize = new ParticleSystem.MinMaxCurve(0.006f, 0.012f);
-        main.startColor = new Color(0.25f, 0.4f, 1f, 0.35f);
-        main.maxParticles = 24;
+        main.maxParticles = FlameJet.Capacity;
+        // FlameJet decides every particle; the system only draws them.
         var emission = _jet.emission;
-        emission.rateOverTime = 220;
-        var shape = _jet.shape;
-        shape.shapeType = ParticleSystemShapeType.Cone;
-        shape.angle = 3;
-        shape.radius = 0.003f;
-        var colour = _jet.colorOverLifetime;
-        colour.enabled = true;
-        var gradient = new Gradient();
-        gradient.SetKeys(
-            new[] { new GradientColorKey(new Color(0.85f, 0.95f, 1f), 0), new GradientColorKey(new Color(0.25f, 0.45f, 1f), 0.45f), new GradientColorKey(new Color(1f, 0.55f, 0.2f), 1) },
-            new[] { new GradientAlphaKey(0.95f, 0), new GradientAlphaKey(0.7f, 0.5f), new GradientAlphaKey(0, 1) });
-        colour.color = gradient;
-        var size = _jet.sizeOverLifetime;
-        size.enabled = true;
-        size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.Linear(0, 0.6f, 1, 1.4f));
+        emission.enabled = false;
+        _jet.Play(true);
         var renderer = _root.GetComponent<ParticleSystemRenderer>();
         renderer.sharedMaterial = material;
         renderer.renderMode = ParticleSystemRenderMode.Billboard;
@@ -119,10 +107,33 @@ internal sealed class TorchFlame
 
     public void Tick()
     {
-        if (_roar == null || _sizzle == null) return;
+        if (_roar == null || _sizzle == null || _jet == null) return;
+        Draw(_jet);
         var step = Time.deltaTime * 8;
         Fade(_roar, _lit ? RoarVolume * _volume.Value : 0, step);
         Fade(_sizzle, _lit && Time.time < _biteUntil ? SizzleVolume * _volume.Value : 0, step);
+    }
+
+    private void Draw(ParticleSystem jet)
+    {
+        var before = _flame.Count;
+        _flame.Step(Time.deltaTime, _lit);
+        if (before == 0 && _flame.Count == 0) return;
+        for (var index = 0; index < _flame.Count; index++)
+        {
+            ref readonly var spark = ref _flame[index];
+            var colour = spark.Colour;
+            _particles[index] = new ParticleSystem.Particle
+            {
+                m_Position = UnityMeshes.Vector(spark.Position),
+                m_StartSize = new Vector3((float)spark.Size, (float)spark.Size, (float)spark.Size),
+                m_StartColor = new Color32((byte)(colour.X * 255), (byte)(colour.Y * 255), (byte)(colour.Z * 255), (byte)(spark.Alpha * 255)),
+                // Longer than any frame: FlameJet ends a particle, not the system.
+                m_Lifetime = 1,
+                m_StartLifetime = 1,
+            };
+        }
+        jet.SetParticles(_particles, _flame.Count);
     }
 
     private static void Fade(AudioSource source, float target, float step)
@@ -137,8 +148,6 @@ internal sealed class TorchFlame
         if (_jet == null || _light == null || lit == _lit) return;
         _lit = lit;
         _light.enabled = lit;
-        if (lit) _jet.Play(true);
-        else _jet.Stop(true, ParticleSystemStopBehavior.StopEmitting);
     }
 
     public void Detach()

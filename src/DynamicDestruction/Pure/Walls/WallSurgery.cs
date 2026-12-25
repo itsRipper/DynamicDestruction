@@ -326,6 +326,34 @@ public static class WallSurgery
         }
         var cuts = new List<PartCut>(cutArray);
 
+        // How much of an opening's outline runs along the slab's faces on this part. Window panes and frames in the opening
+        // are cut too, but edges drawn on them leave the wall around them paper-thin.
+        var faces = new Dictionary<(int Part, int Job, int Opening), double>();
+        double Outline(int partIndex, int job, int opening)
+        {
+            if (faces.TryGetValue((partIndex, job, opening), out var known)) return known;
+            var cut = cuts[partIndex];
+            var thickness = jobs[job].Definition.Thickness;
+            var total = 0.0;
+            foreach (var (other, hole) in cut.Touched)
+            {
+                if (other != job || openings[job][hole] != opening) continue;
+                var outline = specs[job][hole].Hole;
+                var spans = new (double From, double To)[outline.Count * 2];
+                for (var i = 0; i < spans.Length; i++) spans[i] = (1, 0);
+                foreach (var vertex in HoleCutter.Boundary(cut.Mesh, cut.Part.LocalToWorld, specs[job][hole], cut.Mask))
+                {
+                    if (vertex.Depth >= 0.03 && vertex.Depth <= thickness - 0.03) continue;
+                    ref var span = ref spans[vertex.Edge * 2 + (vertex.Depth < 0.03 ? 0 : 1)];
+                    span = (Math.Min(span.From, vertex.Along), Math.Max(span.To, vertex.Along));
+                }
+                for (var i = 0; i < spans.Length; i++)
+                    if (spans[i].To > spans[i].From)
+                        total += (spans[i].To - spans[i].From) * (outline[(i / 2 + 1) % outline.Count] - outline[i / 2]).Length;
+            }
+            return faces[(partIndex, job, opening)] = total;
+        }
+
         // Several panels can share a renderer. Choose the visual owner separately
         // for each aperture, never from the total damage to an entire building.
         // Pieces of one blast overlap. Choose edge owners per connected opening so two
@@ -347,8 +375,10 @@ public static class WallSurgery
                 var key = (job, opening, part.Role, wall.FullColliderRims ? "" : wall.Shells[shellOf[partIndex][job]].Path, RimLod(wall, part.Id));
                 var area = (partArea.TryGetValue(key, out var sum) ? sum : 0) + removedArea;
                 partArea[key] = area;
+                if (wall.FullColliderRims && part.Role == PartRole.Visual && (area = Outline(partIndex, job, opening)) <= 0) continue;
                 if (!owners.TryGetValue(key, out var prior) || prior.Part == partIndex ||
-                    (wall.FullColliderRims && part.HasCollision != parts[prior.Part].HasCollision
+                    (wall.FullColliderRims && part.HasCollision != parts[prior.Part].HasCollision &&
+                        (part.Role != PartRole.Visual || Math.Min(area, prior.Area) > 0.5 * Math.Max(area, prior.Area))
                         ? part.HasCollision : area > prior.Area))
                     owners[key] = (partIndex, area);
             }
@@ -414,8 +444,8 @@ public static class WallSurgery
                     var full = definition.FullColliderRims;
                     // Some shadow casters share the mesh with a ballistic collider.
                     // A compulsory collision edge takes precedence over LOD deduplication.
-                    var physical = full && part.HasCollision;
-                    if (!physical && full && part.Role == PartRole.Visual && !StructuralSkin(part.Id)) continue;
+                    var solid = full && part.HasCollision;
+                    if (!solid && full && part.Role == PartRole.Visual && !StructuralSkin(part.Id)) continue;
                     var shell = definition.Shells[shellOf[partIndex][job]];
                     var ranges = full ? null : shell.RimRanges();
                     for (var hole = 0; hole < specs[job].Count; hole++)
@@ -425,6 +455,7 @@ public static class WallSurgery
                                 ? new RimRange(span.Min, span.Max) : new RimRange(0, definition.Thickness) };
                         if (ranges!.Count == 0 || !cut.Touched.Contains((job, hole))) continue;
                         var surface = jobs[job];
+                        var physical = solid && (part.Role != PartRole.Visual || Outline(partIndex, job, openings[job][hole]) > 0);
                         if (surface.Published != null)
                         {
                             if (!surface.Published.RimOwners.Contains((hole, part))) continue;
@@ -433,7 +464,8 @@ public static class WallSurgery
                         {
                             if (!physical && full && part.Role == PartRole.Shadow && !visible.Contains((job, openings[job][hole]))) continue;
                             if (!physical && (part.Role == PartRole.Visual || full && part.Role == PartRole.Shadow) &&
-                                owners[(job, openings[job][hole], part.Role, full ? "" : shell.Path, RimLod(definition, part.Id))].Part != partIndex) continue;
+                                (!owners.TryGetValue((job, openings[job][hole], part.Role, full ? "" : shell.Path, RimLod(definition, part.Id)), out var owner) ||
+                                    owner.Part != partIndex)) continue;
                             surface.Plan.RimOwners.Add((hole, part));
                         }
                         var boundary = HoleCutter.Boundary(mesh, part.LocalToWorld, specs[job][hole], mask);

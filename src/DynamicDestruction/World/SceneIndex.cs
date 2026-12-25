@@ -43,21 +43,16 @@ internal sealed class SceneIndex
     private int _stampId;
 
     private readonly Stack<Transform> _pending = new();
-    private readonly List<Renderer> _renderers = new();
-    private readonly List<Collider> _colliders = new();
-    private readonly List<Light> _lights = new();
     private readonly Action<Renderer>? _visit;
 
     public SceneIndex(Action<Renderer>? visit)
     {
         _visit = visit;
-        var roots = new List<GameObject>();
         for (var i = 0; i < SceneManager.sceneCount; i++)
         {
             var scene = SceneManager.GetSceneAt(i);
             if (!scene.isLoaded) continue;
-            scene.GetRootGameObjects(roots);
-            foreach (var root in roots) _pending.Push(root.transform);
+            foreach (var root in scene.GetRootGameObjects()) _pending.Push(root.transform);
         }
     }
 
@@ -78,20 +73,18 @@ internal sealed class SceneIndex
             if (node == null || !node.gameObject.activeSelf) continue;
             for (var child = node.childCount - 1; child >= 0; child--) _pending.Push(node.GetChild(child));
             var target = node.gameObject;
-            target.GetComponents(_renderers);
-            foreach (var renderer in _renderers)
+            var renderers = target.GetComponents<Renderer>();
+            foreach (var renderer in renderers)
             {
                 Add(target, renderer.bounds, Kind.Renderer);
                 _visit?.Invoke(renderer);
             }
-            if (_renderers.Count == 0 && SceneRenderers.Stripped && target.TryGetComponent<MeshFilter>(out var filter) &&
+            if (renderers.Length == 0 && SceneRenderers.Stripped && target.GetComponent<MeshFilter>() is { } filter && filter != null &&
                 SceneRenderers.TryGet(filter, out var kept))
                 Add(target, kept.Bounds, Kind.Renderer);
-            target.GetComponents(_colliders);
-            foreach (var collider in _colliders)
+            foreach (var collider in target.GetComponents<Collider>())
                 if (!collider.isTrigger) Add(target, collider.bounds, Kind.Collider);
-            target.GetComponents(_lights);
-            foreach (var light in _lights) Add(target, new Bounds(node.position, Vector3.zero), Kind.Light);
+            foreach (var light in target.GetComponents<Light>()) Add(target, new Bounds(node.position, Vector3.zero), Kind.Light);
         }
         BuildMs += timer.Elapsed.TotalMilliseconds;
         if (!Done) return false;
