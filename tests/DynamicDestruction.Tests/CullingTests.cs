@@ -1,5 +1,7 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using DynamicDestruction.Pure;
 using DynamicDestruction.Pure.Culling;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
@@ -15,6 +17,68 @@ internal static class CullingTests
         ForcedSetDiffs();
         GateSkipsStandingStill();
         WallBoxes();
+        CellGridFindsWhatAScanFinds();
+        SpreadWorkKeepsOrder();
+    }
+
+    private static void CellGridFindsWhatAScanFinds()
+    {
+        var random = new Random(3);
+        double Next(double from, double to) => from + random.NextDouble() * (to - from);
+        var grid = new CellGrid();
+        var cells = new List<(Vec3 Centre, double Radius)>();
+        for (var id = 0; id < 5000; id++)
+        {
+            var cell = (new Vec3(Next(-90, 90), Next(-10, 20), Next(-90, 90)), id % 100 == 0 ? Next(8, 40) : Next(0.2, 5));
+            cells.Add(cell);
+            grid.Add(id, cell.Item1, cell.Item2);
+        }
+        var found = new List<int>();
+        var missed = 0;
+        var twice = 0;
+        var most = 0;
+        for (var query = 0; query < 50; query++)
+        {
+            var min = new Vec3(Next(-90, 80), Next(-10, 10), Next(-90, 80));
+            var max = min + new Vec3(Next(0.5, 9), Next(0.5, 4), Next(0.5, 9));
+            grid.Query(min, max, found);
+            var set = new HashSet<int>(found);
+            twice += found.Count - set.Count;
+            most = Math.Max(most, found.Count);
+            for (var id = 0; id < cells.Count; id++)
+            {
+                var (c, r) = cells[id];
+                if (c.X + r >= min.X && c.X - r <= max.X && c.Y + r >= min.Y && c.Y - r <= max.Y && c.Z + r >= min.Z && c.Z - r <= max.Z && !set.Contains(id)) missed++;
+            }
+        }
+        Check(missed == 0, "cell grid: finds every cell a full scan finds, big ones included");
+        Check(twice == 0, "cell grid: reports a cell once");
+        Check(most < cells.Count / 5, "cell grid: looks at a fraction of the cells");
+    }
+
+    private static void SpreadWorkKeepsOrder()
+    {
+        var log = new List<string>();
+        IEnumerator Job(string name, int steps, bool fails = false)
+        {
+            for (var step = 0; step < steps; step++)
+            {
+                log.Add(name + step);
+                yield return null;
+            }
+            if (fails) throw new InvalidOperationException();
+        }
+        var failed = new List<string>();
+        var work = new SpreadWork((name, _) => failed.Add(name));
+        work.Add("a", Job("a", 2, fails: true));
+        work.Add("b", Job("b", 1));
+        work.Step(0);
+        Check(log.Count == 1 && work.Count == 2, "spread work: one step when the budget is spent");
+        for (var frame = 0; frame < 10; frame++) work.Step(0);
+        Check(string.Join(" ", log) == "a0 a1 b0" && failed.Count == 1 && failed[0] == "a" && work.Count == 0,
+            "spread work: jobs run in order and a failing one does not stop the next");
+        Check(SpreadWork.Budget(1 / 240.0, false, false) <= 0.51 && SpreadWork.Budget(1 / 30.0, false, false) <= 3 && SpreadWork.Budget(1 / 240.0, true, false) > 10,
+            "spread work: small share while playing, large while loading");
     }
 
     private static void ForcedSetDiffs()
@@ -50,6 +114,7 @@ internal static class CullingTests
         Check(gate.ShouldUpdate(eye, 1, 0.0), "gate: first call updates");
         Check(!gate.ShouldUpdate(eye, 1, 0.05), "gate: never twice within the interval");
         Check(!gate.ShouldUpdate(eye, 1, 0.5), "gate: standing still with unchanged holes skips");
+        Check(!gate.Due(0.51) && gate.Due(0.55), "gate: a skipped look is not repeated every frame");
         Check(!gate.ShouldUpdate(eye + new Vec3(0.03, 0, 0), 1, 0.6), "gate: a 3 cm sway skips");
         Check(gate.ShouldUpdate(eye + new Vec3(0.1, 0, 0), 1, 0.7), "gate: moving 10 cm updates");
         Check(gate.ShouldUpdate(eye + new Vec3(0.1, 0, 0), 2, 0.85), "gate: a hole change updates without movement");

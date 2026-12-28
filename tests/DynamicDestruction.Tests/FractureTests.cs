@@ -163,6 +163,22 @@ internal static class FractureTests
             }
         Check(clear, "slabs: slabs start inset inside their cells (clear of the remaining wall)");
         var again = CellDebris.Plan(definition, profile, outlines, blast, 1, false, 8, 99);
+        var wound = true;
+        foreach (var slab in slabs)
+        {
+            var mesh = ShapeMesh.Slab(slab);
+            for (var at = 0; at < mesh.Triangles.Count; at += 3)
+            {
+                var a = mesh.Positions[mesh.Triangles[at]];
+                var face = (mesh.Positions[mesh.Triangles[at + 1]] - a).Cross(mesh.Positions[mesh.Triangles[at + 2]] - a);
+                wound &= face.Dot(mesh.Normals[mesh.Triangles[at]]) > 0 && face.Dot(a + mesh.Positions[mesh.Triangles[at + 1]] + mesh.Positions[mesh.Triangles[at + 2]]) > 0;
+            }
+        }
+        Check(wound, "slab mesh: every face and normal points outwards");
+        var turned = ShapeMesh.Turn(new Vec3(30, 50, 70)).Direction(new Vec3(1, 2, 3));
+        var step = ShapeMesh.Turn(new Vec3(0, 50, 0)).Direction(ShapeMesh.Turn(new Vec3(30, 0, 0)).Direction(ShapeMesh.Turn(new Vec3(0, 0, 70)).Direction(new Vec3(1, 2, 3))));
+        Check((turned - step).Length < 1e-9 && (ShapeMesh.Turn(new Vec3(90, 0, 0)).Direction(new Vec3(0, 0, 1)) - new Vec3(0, -1, 0)).Length < 1e-9,
+            "shape mesh: turns like Quaternion.Euler");
         Check(again.Count == slabs.Count && again[0].Velocity.X == slabs[0].Velocity.X, "slabs: planning is deterministic");
     }
 }

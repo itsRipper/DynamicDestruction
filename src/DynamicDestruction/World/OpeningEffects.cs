@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -29,7 +30,7 @@ internal sealed class OpeningEffects
     private readonly List<LiveWall> _sharing = new();
     private readonly Func<Vec3, bool> _gone;
 
-    public OpeningEffects(ManualLogSource log, Settings settings, Func<SceneIndex> scene)
+    public OpeningEffects(ManualLogSource log, Settings settings, RaidWork work, Func<SceneIndex> scene)
     {
         _log = log;
         _settings = settings;
@@ -44,7 +45,7 @@ internal sealed class OpeningEffects
             var rank = Array.IndexOf(RebarMaterials, material.name);
             if (rank >= 0 && rank < rebarRank) (rebar, rebarRank) = (material, rank);
         }
-        _detail = settings.OpeningDetail.Value ? new BreakDetail(log, rebar) : null;
+        _detail = settings.OpeningDetail.Value ? new BreakDetail(log, work, rebar) : null;
         _decals = new BreachDecals(log);
         Breach = new BreachEffects(log);
         Audio = settings.DestructionSounds.Value ? new DestructionAudio(settings.DestructionVolume, log) : null;
@@ -61,6 +62,8 @@ internal sealed class OpeningEffects
     public BreachEffects Breach { get; }
     public DestructionAudio? Audio { get; }
     public Action<Renderer>? RubbleCandidate => _rubble != null ? _rubble.Consider : null;
+
+    public IEnumerator? Warm() => _debris?.Warm();
 
     public void Tick()
     {
@@ -104,13 +107,13 @@ internal sealed class OpeningEffects
         if (tracing) return;
         if (_detail != null)
         {
-            _detail.Apply(wall, holes, _gone);
+            _detail.Apply(wall, holes, _sharing);
             // This hole may have removed what the neighbours' lumps and bars were fixed to.
             foreach (var other in _sharing.ToArray())
             {
                 if (!_detail.Shows(other)) continue;
                 FindSharing(other);
-                _detail.Apply(other, other.ShownHoles, _gone);
+                _detail.Apply(other, other.ShownHoles, _sharing);
             }
         }
         if (selfCheck)

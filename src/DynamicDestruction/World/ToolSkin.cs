@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using UnityEngine;
+using System.Runtime.CompilerServices;
 using Object = UnityEngine.Object;
 
 namespace DynamicDestruction.World;
@@ -17,6 +18,8 @@ internal sealed class ToolSkin : IDisposable
     private readonly Dictionary<GameObject, List<(MeshFilter Filter, Mesh Original, Renderer Renderer, Material Surface)>> _borrowed = new();
     private Material? _surface;
 
+    // 512 = AggressiveOptimization, a name older APIs lack: .NET would otherwise compile the long loop again halfway.
+    [MethodImpl((MethodImplOptions)512)]
     public ToolSkin(string path, string meshPrefix)
     {
         _meshPrefix = meshPrefix;

@@ -22,6 +22,8 @@ public sealed class RaidScope
     public GameWorld World { get; }
     // Null on a Fika headless host.
     public Player? MainPlayer { get; }
+    // False behind the loading screen.
+    public bool Started { get; internal set; }
     public bool IsHideout => World is HideoutGameWorld;
 
     public void OnEnd(Action cleanup) => _cleanups.Add(cleanup);

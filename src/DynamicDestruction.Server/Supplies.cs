@@ -17,11 +17,11 @@ public sealed class Supplies(CustomItemService items, TradersTable traders, Temp
     private const string Roubles = "5449016a4bdc2d6f028b456f";
     private static readonly (string Id, string Template, int Price)[] Offers =
     [
-        ("693f43d6e781af92b311d001", ToolIds.Hammer, 45000),
-        ("693f43d6e781af92b311d002", ToolIds.Torch, 15000),
+        ("693f43d6e781af92b311d001", ToolIds.Hammer, 60000),
+        ("693f43d6e781af92b311d002", ToolIds.Torch, 25000),
         // EFT sells the TP-200 only as a Mechanic barter.
-        ("693f43d6e781af92b311d003", ToolIds.Brick, 35000),
-        ("693f43d6e781af92b311d004", ToolIds.Pack, 65000)
+        ("693f43d6e781af92b311d003", ToolIds.Brick, 50000),
+        ("693f43d6e781af92b311d004", ToolIds.Pack, 90000)
     ];
 
     public static NewItemFromCloneDetails[] Tools() =>
@@ -30,7 +30,7 @@ public sealed class Supplies(CustomItemService items, TradersTable traders, Temp
         {
             NewId = ToolIds.Hammer, NewItemName = "dd_sledge_s9", ItemTplToClone = ToolIds.UtilityAxe,
             ParentId = "6ae86461a9a43f9f0608632f", HandbookParentId = "5b5f7a0886f77409407a7f96",
-            HandbookPriceRoubles = 45000, FleaPriceRoubles = 45000,
+            HandbookPriceRoubles = 60000, FleaPriceRoubles = 60000,
             OverrideProperties = new TemplateItemProperties { ExaminedByDefault = true, CanSellOnRagfair = false },
             Locales = new Dictionary<string, LocaleDetails>
             {
@@ -44,7 +44,7 @@ public sealed class Supplies(CustomItemService items, TradersTable traders, Temp
             // slot with its own one-hand animation; the client dresses it with the torch mesh.
             NewId = ToolIds.Torch, NewItemName = "dd_blowtorch_bt43", ItemTplToClone = "54491bb74bdc2d09088b4567",
             ParentId = "6ae864612cb831a2b808632e", HandbookParentId = "5b5f7a0886f77409407a7f96",
-            HandbookPriceRoubles = 15000, FleaPriceRoubles = 15000,
+            HandbookPriceRoubles = 25000, FleaPriceRoubles = 25000,
             OverrideProperties = new TemplateItemProperties { ExaminedByDefault = true, CanSellOnRagfair = false, Weight = 0.48 },
             Locales = new Dictionary<string, LocaleDetails>
             {
@@ -56,7 +56,7 @@ public sealed class Supplies(CustomItemService items, TradersTable traders, Temp
         {
             NewId = ToolIds.Pack, NewItemName = "dd_c4_pack", ItemTplToClone = ToolIds.Brick,
             ParentId = "57864e4c24597754843f8723", HandbookParentId = "5b47574386f77428ca22b2f2",
-            HandbookPriceRoubles = 65000, FleaPriceRoubles = 65000,
+            HandbookPriceRoubles = 90000, FleaPriceRoubles = 90000,
             OverrideProperties = new TemplateItemProperties
             {
                 ExaminedByDefault = true, CanSellOnRagfair = false,

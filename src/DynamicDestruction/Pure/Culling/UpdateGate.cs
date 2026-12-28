@@ -6,6 +6,8 @@ namespace DynamicDestruction.Pure.Culling;
 public sealed class UpdateGate
 {
     public const double Interval = 0.1;
+    // How often a player standing still is looked at again.
+    public const double Poll = 0.03;
     // Eye movement below this keeps the previous result (m).
     public const double MinMove = 0.05;
 
@@ -15,12 +17,15 @@ public sealed class UpdateGate
 
     public int Skipped { get; private set; }
 
+    public bool Due(double now) => now >= _next;
+
     public bool ShouldUpdate(Vec3 eye, long key, double now)
     {
         if (now < _next) return false;
         if (key == _key && (eye - _eye).Length < MinMove)
         {
             Skipped++;
+            _next = now + Poll;
             return false;
         }
         _next = now + Interval;

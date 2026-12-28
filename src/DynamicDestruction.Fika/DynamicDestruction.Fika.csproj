@@ -5,7 +5,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>DynamicDestruction.Fika</AssemblyName>
     <RootNamespace>DynamicDestruction.Fika</RootNamespace>
-    <Version>2.0.0</Version>
+    <Version>2.0.1</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))=/_/</PathMap>
     <LangVersion>latest</LangVersion>

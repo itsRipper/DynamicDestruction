@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using DynamicDestruction.Pure.Geometry;
+using System.Runtime.CompilerServices;
 
 namespace DynamicDestruction.Pure.Walls;
 
@@ -165,7 +166,18 @@ public sealed class WallState
     // outlines): slightly larger than the opening, for what only needs to know where one can see
     // through (culling), not the exact edge.
     public IReadOnlyList<ConvexPolygon2> Openings => _openings ??= BuildOpenings();
-    public int Revision { get; private set; }
+    public int Revision
+    {
+        get => _revision;
+        private set
+        {
+            _revision = value;
+            Changed?.Invoke();
+        }
+    }
+
+    private int _revision;
+    public Action? Changed { get; set; }
     public IReadOnlyList<WallImpact> Impacts => _impacts;
     public ImpactOutcome LastOutcome { get; private set; }
     public double LastEnergy { get; private set; }
@@ -1016,6 +1028,8 @@ public sealed class WallState
 
     // Material no longer joined to the panel's edge, or held only by a sliver of a cell or two, falls out: a ring traced
     // by the torch drops its centre, an island left between blast chunks drops.
+    // 512 = AggressiveOptimization, a name older APIs lack: .NET would otherwise compile the long loop again halfway.
+    [MethodImpl((MethodImplOptions)512)]
     private bool ReleaseLoose()
     {
         if (_holes.Count == 0 && _broken.Count == 0) return false;

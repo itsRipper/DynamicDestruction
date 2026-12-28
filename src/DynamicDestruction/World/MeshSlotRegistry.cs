@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using BepInEx.Logging;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Pure;
 using DynamicDestruction.Pure.Discovery;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
@@ -19,6 +21,7 @@ internal sealed class MeshSlotRegistry
     private readonly Dictionary<Component, MeshSlot> _byComponent = new();
     // Slots by mesh, shell and owner position (two instances of one mesh under one parent are two slots).
     private readonly Dictionary<(Mesh, Transform, Matrix4x4), MeshSlot> _slots = new();
+    private readonly Dictionary<Mesh, UnityMeshes.Fingerprint> _fingerprints = new();
     private readonly Dictionary<string, Transform> _shellsByKey = new();
     private readonly Dictionary<Transform, string> _shellKeys = new();
 
@@ -64,7 +67,11 @@ internal sealed class MeshSlotRegistry
     // meet the slab and the band around it (WallFit), wherever it sits in the hierarchy: the visible wall is
     // often not under the collider's parent. The fit on the worker keeps only those with faces in the slab.
     // Doors, physics objects and our debris are never wall.
-    public void AddCandidates(LiveWall wall, SceneIndex scene, EFT.Interactive.Door? door = null)
+    public void AddCandidates(LiveWall wall, SceneIndex scene, EFT.Interactive.Door? door = null) =>
+        SpreadWork.Finish(Candidates(wall, scene, door));
+
+    // One object per step.
+    public IEnumerator Candidates(LiveWall wall, SceneIndex scene, EFT.Interactive.Door? door = null)
     {
         wall.CandidatesAdded = true;
         var floor = Math.Abs(wall.Frame.Normal.Y) >= 0.7;
@@ -93,6 +100,7 @@ internal sealed class MeshSlotRegistry
         var seen = new HashSet<Component>();
         foreach (var item in items)
         {
+            yield return null;
             var go = item.Target;
             if (go == null || !go.activeInHierarchy || go.layer == DebrisPool.Layer) continue;
             var interactive = go.GetComponentInParent<EFT.Interactive.InteractableObject>();
@@ -171,7 +179,8 @@ internal sealed class MeshSlotRegistry
         var key = (mesh, shell, owner.localToWorldMatrix);
         if (!_slots.TryGetValue(key, out var slot))
         {
-            slot = new MeshSlot(mesh, role, shell, UnityMeshes.Affine(owner.localToWorldMatrix)) { ShellKey = ShellKey(shell), Address = UnityMeshes.Address(component) };
+            if (!_fingerprints.TryGetValue(mesh, out var fingerprint)) _fingerprints[mesh] = fingerprint = new UnityMeshes.Fingerprint(mesh);
+            slot = new MeshSlot(mesh, fingerprint, role, shell, UnityMeshes.Affine(owner.localToWorldMatrix)) { ShellKey = ShellKey(shell), Address = UnityMeshes.Address(component) };
             _slots[key] = slot;
         }
         else if (!PartRoles.GetsRims(slot.Role) && PartRoles.GetsRims(role)) slot.Role = role;

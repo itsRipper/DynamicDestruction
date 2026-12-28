@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.0.1
+
+- For SPT 5.0.0 and Fika 3.0.
+- C4 and TNT can now be put in the quick slots: bind them from your rig or pockets, then press the slot key while facing a wall.
+- Raised the prices: sledgehammer 60,000, blowtorch 25,000, TNT 50,000 and C4 90,000 roubles.
+- Fixed small stutters while walking near many breakable walls.
+- Optimized wall loading: nearby walls are prepared in small steps instead of all at once.
+- Optimized memory use: about 75% less temporary data while moving around.
+- Optimized explosions and charges: shorter hitches, especially on the first one in a raid.
+- Fixed small billboards, road signs, lamps and shelves appearing as rubble under holes, on all maps.
+
+Compared to 2.0.0, measured on Streets without bots:
+
+| | 2.0.0 | 2.0.1 |
+|---|---:|---:|
+| Walking, 1 % low | 71 FPS | **92 FPS** |
+| Walking, frames over 16.7 ms | 60 | **8** |
+| Walking, frames over 33 ms | 16 | **0** |
+| Grenade blast at a wall, longest frame | 86 ms | **43 ms** |
+
 ## 2.0.0
 
 - For SPT 5.0.0 and Fika 3.0. For SPT 4.1, keep using version 1.x.

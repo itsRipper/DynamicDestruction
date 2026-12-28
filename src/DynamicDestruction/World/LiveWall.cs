@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using DynamicDestruction.Network;
 using DynamicDestruction.Pure.Geometry;
@@ -20,10 +21,10 @@ internal enum WallStatus
 // references stay the game's own.
 internal sealed class MeshSlot
 {
-    public MeshSlot(Mesh original, PartRole role, Transform shell, Affine localToWorld)
+    public MeshSlot(Mesh original, UnityMeshes.Fingerprint fingerprint, PartRole role, Transform shell, Affine localToWorld)
     {
         Original = original;
-        Fingerprint = new UnityMeshes.Fingerprint(original);
+        Fingerprint = fingerprint;
         Role = role;
         ShellTransform = shell;
         LocalToWorld = localToWorld;
@@ -47,6 +48,16 @@ internal sealed class MeshSlot
     public List<LiveWall> Walls { get; } = new List<LiveWall>();
     public SurgeryPart? Part { get; set; }
     public bool Busy { get; set; }
+
+    // Read again from the game files if a wall near it loads later. A primitive's geometry has no file.
+    public void Release()
+    {
+        if (Primitive != null) return;
+        foreach (var wall in Walls)
+            if (wall.Status is WallStatus.Ready or WallStatus.Preparing) return;
+        Part = null;
+    }
+
     public Mesh? Replacement { get; private set; }
     public PrimitiveSurface? Primitive { get; set; }
     private bool _empty;
@@ -149,7 +160,7 @@ internal sealed class LiveWall
     public LiveWall(WallDefinition definition)
     {
         Definition = definition;
-        State = new WallState(definition);
+        State = NewState(definition);
         Frame = definition.Frame();
         Box = WallIndex.Bounds(definition);
     }
@@ -162,6 +173,8 @@ internal sealed class LiveWall
     public List<WallImpact> Pending { get; } = new List<WallImpact>();
     public List<Transform> PropShells { get; } = new List<Transform>();
     public bool CandidatesAdded { get; set; }
+    // The search for them, while it runs ahead of an impact.
+    public IEnumerator? Candidates { get; set; }
     public MeshSlot? ContactSlot { get; set; }
     // The hit a contact patch was made from: a co-op peer rebuilds the same patch from it.
     public Vector3? ContactPoint { get; set; }
@@ -175,8 +188,12 @@ internal sealed class LiveWall
     {
         Definition = fitted;
         Frame = fitted.Frame();
-        State = new WallState(fitted);
+        State = NewState(fitted);
     }
+
+    public System.Action<LiveWall>? Damaged { get; set; }
+
+    private WallState NewState(WallDefinition definition) => new(definition) { Changed = () => Damaged?.Invoke(this) };
 
     public int ApplyPending()
     {

@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 using BepInEx.Logging;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Debris;
 using DynamicDestruction.Pure.Geometry;
+using DynamicDestruction.Pure.Walls;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -13,38 +15,65 @@ namespace DynamicDestruction.World;
 
 internal sealed class BreakDetail
 {
-    private const float Radius = 0.007f;
-    private const int Sides = 5;
-
     private readonly ManualLogSource _log;
+    private readonly RaidWork _work;
     private readonly Material? _rust;
     private readonly Dictionary<LiveWall, (GameObject Root, Mesh Rebar, Mesh Edges)> _walls = new();
-    private readonly List<Vector3> _vertices = new();
-    private readonly List<Vector3> _normals = new();
-    private readonly List<Vector2> _uv = new();
-    private readonly List<int> _triangles = new();
+    // The latest request per wall; an older one that finishes later is dropped.
+    private readonly Dictionary<LiveWall, int> _requests = new();
+    private int _request;
     private readonly (Vec3[] Positions, Vec3[] Normals, Point2[] Uvs)[] _shapes = new (Vec3[], Vec3[], Point2[])[DebrisPlanner.ShapeVariants];
 
-    public BreakDetail(ManualLogSource log, Material? rust)
+    public BreakDetail(ManualLogSource log, RaidWork work, Material? rust)
     {
+        _work = work;
         _log = log;
         _rust = rust;
         for (var i = 0; i < _shapes.Length; i++) _shapes[i] = ChunkShape.Generate(i, 0.7);
     }
 
-    public bool Shows(LiveWall wall) => _walls.ContainsKey(wall);
+    public bool Shows(LiveWall wall) => _requests.ContainsKey(wall);
 
-    public void Apply(LiveWall wall, List<ConvexPolygon2> holes, Func<Vec3, bool> gone)
+    // sharing: open walls next to or across this one; what they removed holds nothing here.
+    public void Apply(LiveWall wall, IReadOnlyList<ConvexPolygon2> shown, IReadOnlyList<LiveWall> sharing)
     {
-        var reinforced = _rust != null && Rebar.Reinforced(wall.Definition);
-        var crumbles = wall.DebrisMaterial != null && EdgeChunks.Crumbles(wall.Definition);
+        var definition = wall.Definition;
+        var reinforced = _rust != null && Rebar.Reinforced(definition);
+        var crumbles = wall.DebrisMaterial != null && EdgeChunks.Crumbles(definition);
         if (!reinforced && !crumbles) return;
-        var timer = Stopwatch.StartNew();
+        var request = _requests[wall] = ++_request;
         var frame = wall.Frame;
         var blast = wall.LastBlast is Vector3 point ? UnityMeshes.Vec(point) : frame.World(new Point2(0, 0), -1);
-        var bars = reinforced ? Rebar.Plan(wall.Definition, holes, blast, gone) : new List<Vec3[]>();
-        var lumps = crumbles ? EdgeChunks.Plan(wall.Definition, holes, gone) : new List<EdgeChunk>();
-        if (bars.Count == 0 && lumps.Count == 0)
+        var holes = new List<ConvexPolygon2>(shown);
+        var open = new List<(WallDefinition Definition, WallFrame Frame, List<ConvexPolygon2> Holes)>(sharing.Count);
+        foreach (var other in sharing) open.Add((other.Definition, other.Frame, new List<ConvexPolygon2>(other.ShownHoles)));
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                var timer = Stopwatch.StartNew();
+                bool Gone(Vec3 world)
+                {
+                    foreach (var other in open)
+                        if (SharedSlab.OpenAt(other.Definition, other.Frame, other.Holes, world)) return true;
+                    return false;
+                }
+                var bars = ShapeMesh.Bars(reinforced ? Rebar.Plan(definition, holes, blast, Gone) : new List<Vec3[]>(), frame.Origin);
+                var lumps = ShapeMesh.Lumps(crumbles ? EdgeChunks.Plan(definition, holes, Gone) : new List<EdgeChunk>(), _shapes, frame.Origin);
+                var workerMs = timer.Elapsed.TotalMilliseconds;
+                _work.Post(() =>
+                {
+                    if (_requests.TryGetValue(wall, out var latest) && latest == request) Show(wall, frame.Origin, bars, lumps, workerMs);
+                });
+            }
+            catch (Exception error) { _log.LogError(TraceLine.Format("DD_BREAK_DETAIL_FAILED", ("wall", definition.WallId), ("error", error))); }
+        });
+    }
+
+    private void Show(LiveWall wall, Vec3 origin, ShapeMesh bars, ShapeMesh lumps, double workerMs)
+    {
+        var timer = Stopwatch.StartNew();
+        if (bars.Triangles.Count == 0 && lumps.Triangles.Count == 0)
         {
             Clear(wall);
             return;
@@ -52,22 +81,21 @@ internal sealed class BreakDetail
         if (!_walls.TryGetValue(wall, out var entry))
         {
             var root = new GameObject("DD_BreakDetail") { layer = DebrisPool.Layer };
-            root.transform.position = UnityMeshes.Vector(frame.Origin);
+            root.transform.position = UnityMeshes.Vector(origin);
             entry = (root, Part(root, "DD_Rebar", _rust), Part(root, "DD_EdgeChunks", wall.DebrisMaterial));
             _walls[wall] = entry;
         }
         // The wall's debris material is known once its first debris spawned.
         entry.Root.transform.GetChild(1).GetComponent<MeshRenderer>().sharedMaterial = wall.DebrisMaterial;
-        var origin = entry.Root.transform.position;
-        BuildBars(entry.Rebar, bars, origin);
-        var rebarTriangles = _triangles.Count / 3;
-        BuildLumps(entry.Edges, lumps, origin);
-        DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREAK_DETAIL", ("wall", wall.Id), ("bars", bars.Count), ("lumps", lumps.Count),
-            ("tris", rebarTriangles + _triangles.Count / 3), ("ms", timer.Elapsed.TotalMilliseconds)));
+        UnityMeshes.Fill(entry.Rebar, bars);
+        UnityMeshes.Fill(entry.Edges, lumps);
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREAK_DETAIL", ("wall", wall.Id), ("tris", (bars.Triangles.Count + lumps.Triangles.Count) / 3),
+            ("workerMs", workerMs), ("ms", timer.Elapsed.TotalMilliseconds)));
     }
 
     public void Clear(LiveWall wall)
     {
+        _requests.Remove(wall);
         if (!_walls.TryGetValue(wall, out var entry)) return;
         _walls.Remove(wall);
         Release(entry);
@@ -77,6 +105,7 @@ internal sealed class BreakDetail
     {
         foreach (var entry in _walls.Values) Release(entry);
         _walls.Clear();
+        _requests.Clear();
     }
 
     private static void Release((GameObject Root, Mesh Rebar, Mesh Edges) entry)
@@ -95,81 +124,5 @@ internal sealed class BreakDetail
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
         go.AddComponent<MeshRenderer>().sharedMaterial = material;
         return mesh;
-    }
-
-    private void BuildLumps(Mesh mesh, List<EdgeChunk> lumps, Vector3 origin)
-    {
-        _vertices.Clear();
-        _normals.Clear();
-        _uv.Clear();
-        _triangles.Clear();
-        foreach (var lump in lumps)
-        {
-            var (positions, normals, uvs) = _shapes[lump.Shape];
-            var rotation = Quaternion.Euler((float)lump.Euler.X, (float)lump.Euler.Y, (float)lump.Euler.Z);
-            var centre = UnityMeshes.Vector(lump.Centre) - origin;
-            var size = (float)lump.Size;
-            for (var i = 0; i < positions.Length; i++)
-            {
-                _triangles.Add(_vertices.Count);
-                _vertices.Add(centre + rotation * (UnityMeshes.Vector(positions[i]) * size));
-                _normals.Add(rotation * UnityMeshes.Vector(normals[i]));
-                // Same texel density as the wall (1 unit = 1 m), offset per lump.
-                _uv.Add(new Vector2((float)uvs[i].U * size + centre.x, (float)uvs[i].V * size + centre.y));
-            }
-        }
-        Upload(mesh);
-    }
-
-    private void BuildBars(Mesh mesh, List<Vec3[]> bars, Vector3 origin)
-    {
-        _vertices.Clear();
-        _normals.Clear();
-        _uv.Clear();
-        _triangles.Clear();
-        foreach (var bar in bars)
-        {
-            var along = 0f;
-            for (var i = 0; i < bar.Length; i++)
-            {
-                var centre = UnityMeshes.Vector(bar[i]) - origin;
-                var tangent = (UnityMeshes.Vector(bar[Math.Min(i + 1, bar.Length - 1)]) - UnityMeshes.Vector(bar[Math.Max(i - 1, 0)])).normalized;
-                var side = Vector3.Cross(tangent, Mathf.Abs(tangent.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
-                var up = Vector3.Cross(side, tangent);
-                if (i > 0) along += Vector3.Distance(UnityMeshes.Vector(bar[i]), UnityMeshes.Vector(bar[i - 1]));
-                var ring = _vertices.Count;
-                for (var s = 0; s <= Sides; s++)
-                {
-                    var angle = s * Mathf.PI * 2 / Sides;
-                    var normal = side * Mathf.Cos(angle) + up * Mathf.Sin(angle);
-                    _vertices.Add(centre + normal * Radius);
-                    _normals.Add(normal);
-                    _uv.Add(new Vector2(along * 4, s / (float)Sides));
-                }
-                if (i == 0) continue;
-                var previous = ring - (Sides + 1);
-                for (var s = 0; s < Sides; s++)
-                {
-                    _triangles.Add(previous + s);
-                    _triangles.Add(ring + s);
-                    _triangles.Add(previous + s + 1);
-                    _triangles.Add(previous + s + 1);
-                    _triangles.Add(ring + s);
-                    _triangles.Add(ring + s + 1);
-                }
-            }
-        }
-        Upload(mesh);
-    }
-
-    private void Upload(Mesh mesh)
-    {
-        mesh.Clear();
-        mesh.vertices = _vertices.ToArray();
-        mesh.normals = _normals.ToArray();
-        mesh.uv = _uv.ToArray();
-        mesh.triangles = _triangles.ToArray();
-        mesh.RecalculateTangents();
-        mesh.RecalculateBounds();
     }
 }

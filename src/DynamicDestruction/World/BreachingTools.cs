@@ -42,6 +42,7 @@ internal sealed class BreachingTools
 
     public void End()
     {
+        if (_raid == this) _raid = null;
         Stow();
         _flame.Destroy();
         _prompt.Dispose();
@@ -51,11 +52,11 @@ internal sealed class BreachingTools
     }
     private Vector3 _position;
     private float _deadline, _nextCut, _nextEffect, _progress;
-    private static BreachingTools? _active;
+    private static BreachingTools? _raid, _active;
     private EFT.InventoryLogic.Item? _equipped;
     private readonly TorchFlame _flame;
     private readonly BreachPrompt _prompt;
-    // Set by the interaction menu: 1 places a TP-200, 2 a C4 satchel, on that door.
+    // Set by the interaction menu or a quick slot: 1 places a TP-200, 2 a C4 satchel, on that door.
     private int _request;
     private EFT.Interactive.Door? _door;
     // The menu opens farther away than an arm's reach, and the look ray can catch the frame, a handle or
@@ -108,6 +109,14 @@ internal sealed class BreachingTools
         return false;
     }
 
+    public static void PlaceFromQuickSlot(Player player, EFT.InventoryLogic.Item charge)
+    {
+        var tools = _raid;
+        if (tools == null || tools._player != player || tools._placed != null || tools._pending != null || tools._waiting != null) return;
+        tools._inventory.Prefer(charge);
+        tools._request = charge.StringTemplateId == ToolIds.Pack ? 2 : 1;
+    }
+
     private bool _stow;
     private void Stow()
     {
@@ -156,6 +165,7 @@ internal sealed class BreachingTools
         _effects = effects;
         _inventory = new ToolInventory(player, log);
         _hands = new ToolHands(player);
+        _raid = this;
         _prompt = new BreachPrompt(_inventory, (pack, door) =>
         {
             _request = pack ? 2 : 1;

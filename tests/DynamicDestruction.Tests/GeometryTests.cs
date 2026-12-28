@@ -100,6 +100,18 @@ internal static class GeometryTests
         var clipped = square.Intersect(ConvexPolygon2.Rectangle(1, 3, 1, 3));
         Check(clipped != null && Near(clipped.Area, 1, 1e-12), "polygon: intersection area");
         Check(square.Intersect(ConvexPolygon2.Rectangle(5, 6, 5, 6)) == null, "polygon: disjoint intersection is empty");
+        var random = new Random(7);
+        Point2 Corner() => new(random.NextDouble() * 4 - 1, random.NextDouble() * 4 - 1);
+        var worst = 0.0;
+        for (var n = 0; n < 2000; n++)
+        {
+            Point2 a = Corner(), b = Corner(), c = Corner();
+            if ((b - a).Cross(c - a) < 0) (b, c) = (c, b);
+            if ((b - a).Cross(c - a) < 1e-6) continue;
+            var exact = new ConvexPolygon2(new[] { a, b, c }).Intersect(square)?.Area ?? 0;
+            worst = Math.Max(worst, Math.Abs(square.OverlapArea(a, b, c) - exact));
+        }
+        Check(worst < 1e-8, "polygon: overlap area equals the intersection's");
         var hull = ConvexPolygon2.Hull(new[] { new Point2(0, 0), new Point2(1, 0), new Point2(1, 1), new Point2(0, 1), new Point2(0.5, 0.5), new Point2(0.5, 0) });
         Check(hull != null && hull.Count == 4 && Near(hull.Area, 1, 1e-12), "polygon: hull drops interior and collinear points");
     }

@@ -282,10 +282,6 @@ internal sealed class RubbleField
         {
             if (pattern[0] == '=' ? !name.Equals(pattern.Substring(1), StringComparison.OrdinalIgnoreCase)
                 : name.IndexOf(pattern, StringComparison.OrdinalIgnoreCase) < 0) continue;
-            // The object with the LODGroup is the whole prop; a bare renderer is its own.
-            var group = renderer.GetComponentInParent<LODGroup>();
-            var template = group != null && Vector3.Distance(group.transform.position, renderer.transform.position) < 2
-                ? group.transform : renderer.transform;
             var extent = renderer.bounds.size;
             var size = Mathf.Max(extent.x, Mathf.Max(extent.y, extent.z));
             if (size < 0.03f || size > maxSize) continue;
@@ -293,8 +289,25 @@ internal sealed class RubbleField
             if (kind != Kind.Piece && extent.y > 0.5f * Mathf.Max(extent.x, extent.z)) continue;
             var key = (material, kind);
             if (!_library.TryGetValue(key, out var list)) _library[key] = list = new List<(Transform, float)>();
-            if (list.Count < 6 && _seen.Add((template, key))) list.Add((template, 1f / size));
+            if (list.Count >= 6) continue;
+            // The object with the LODGroup is the whole prop, unless the match is only a detail of it: Shoreline's
+            // billboard has a dirt decal at its foot, and copying the group put billboards under fence holes.
+            var group = renderer.GetComponentInParent<LODGroup>();
+            var template = group != null && Vector3.Distance(group.transform.position, renderer.transform.position) < 2 &&
+                !HasLarger(group.transform, size * 1.5f) ? group.transform : renderer.transform;
+            if (_seen.Add((template, key))) list.Add((template, 1f / size));
         }
+    }
+
+    private static bool HasLarger(Transform prop, float size)
+    {
+        foreach (var part in prop.GetComponentsInChildren<Renderer>(true))
+        {
+            if (!Main(part.name)) continue;
+            var extent = part.bounds.size;
+            if (Mathf.Max(extent.x, Mathf.Max(extent.y, extent.z)) > size) return true;
+        }
+        return false;
     }
 
     public void LogLibrary()

@@ -24,10 +24,10 @@ bool Exists(MongoId id) => tools.Any(t => t.NewId == id) || items.RootElement.Tr
 var initial = assort.Items.Count;
 var expected = new Dictionary<string, int>
 {
-    ["693f43d6e781af92b311d101"] = 45000,
-    ["693f43d6e781af92b311d102"] = 15000,
-    ["60391b0fb847c71012789415"] = 35000,
-    ["693f43d6e781af92b311d103"] = 65000
+    ["693f43d6e781af92b311d101"] = 60000,
+    ["693f43d6e781af92b311d102"] = 25000,
+    ["60391b0fb847c71012789415"] = 50000,
+    ["693f43d6e781af92b311d103"] = 90000
 };
 try
 {

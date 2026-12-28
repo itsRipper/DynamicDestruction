@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
@@ -12,9 +13,11 @@ using DynamicDestruction.Pure.Walls;
 using HarmonyLib;
 using Koenigz.PerfectCulling;
 using Koenigz.PerfectCulling.EFT;
+using SPTushonka.Reflection.Il2Cpp;
 using SPTushonka.Reflection.Patching;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
+using System.Runtime.CompilerServices;
 
 namespace DynamicDestruction.World;
 
@@ -28,8 +31,6 @@ internal sealed class BreachVisibility
     // Range plus the wall's own size (m).
     private const float IndexRadius = 80f;
     private const double CellReach = 2.0;
-    // One pass over ~200k cells costs ~30 ms plus ~5 ms per wall: small batches bound any wait for a hole.
-    private const int CellScanBatch = 8;
     private const float LogIntervalSeconds = 1f;
     private const float StatsIntervalSeconds = 10f;
     private const int SafetyNetFrames = 30;
@@ -54,14 +55,15 @@ internal sealed class BreachVisibility
     private ForcedSet? _set;
     private CullingBake? _bake;
     private string _bakeState = "not-opened";
-    private bool _prepared;
+    private bool _bakeFailed;
     private readonly Il2CppStructArray<Plane> _frustum = new(6);
     private long _holdKey;
+    private long _revisions;
     private int _heldOut;
-    private System.Threading.Tasks.Task<List<List<(int Cell, WallBox Box)>>>? _cellScan;
-    private CancellationTokenSource? _cellScanCancel;
-    private List<LiveWall> _cellScanWalls = new();
-    private double _cellScanMs;
+    private System.Threading.Tasks.Task? _bakeIndex;
+    private CancellationTokenSource? _bakeIndexCancel;
+    // What the bake sees from a cell never changes, and a torch line asks for the same cells with every cut.
+    private readonly Dictionary<int, int[]> _cellGroups = new();
     private int _forcedTotal;
 
     private int[] _stamp = Array.Empty<int>();
@@ -81,18 +83,23 @@ internal sealed class BreachVisibility
     private struct Entry
     {
         public PerfectCullingCrossSceneGroup Group { get; set; }
+        public GroupForce Force { get; set; }
         public int Index { get; set; }
     }
 
     private sealed class GroupForce
     {
-        public GroupForce(int length)
+        public GroupForce(Il2CppReferenceArray<PerfectCullingBakeGroup> groups)
         {
+            Groups = groups;
+            var length = groups.Length;
             Flags = new bool[length];
             EntryOf = new int[length];
             for (var index = 0; index < length; index++) EntryOf[index] = -1;
         }
 
+        // The field of the game's object hands out a new wrapper with every read.
+        public Il2CppReferenceArray<PerfectCullingBakeGroup> Groups { get; }
         public bool[] Flags { get; }
         public int[] EntryOf { get; }
         public int Forced { get; set; }
@@ -104,8 +111,7 @@ internal sealed class BreachVisibility
     private sealed class WallViews
     {
         public int Revision { get; set; } = -1;
-        public bool Scanned { get; set; }
-        public List<(int Cell, WallBox Box)> Cells = new List<(int, WallBox)>();
+        public List<(int Cell, WallBox Box)>? Cells { get; set; }
         public readonly List<HoleView> Holes = new();
     }
 
@@ -135,6 +141,7 @@ internal sealed class BreachVisibility
     }
 
     public int ForcedCount => _set?.Count ?? 0;
+    public bool Ready => _selector != null && _bakeIndex == null;
 
     public static void Install() => new UpdateSwitchQueuesPatch().Enable();
 
@@ -152,104 +159,41 @@ internal sealed class BreachVisibility
 
     public void Activate() => _current = this;
 
-    // The wall's outline changes: Prepare scans it again.
+    // The wall's outline changes.
     public void Forget(LiveWall wall) => _views.Remove(wall);
 
-    // Runs when the set of ready walls changes, so the one-off indexing cost lands at raid start.
-    public void Prepare(IReadOnlyList<LiveWall> walls)
+    private void OpenBake()
     {
-        var timer = Stopwatch.StartNew();
-        var crossGroups = 0;
-        var first = !_prepared;
-        if (first)
-        {
-            // Every group once per raid (discovered walls become ready one by one; re-indexing per wall
-            // would cost ~50 ms each time). Selection stays cheap: bake candidates per hole.
-            _prepared = true;
-            crossGroups = IndexGroups();
-            if (_useBake && _bake == null) _bake = CullingBake.Open(out _bakeState);
-            else if (!_useBake) _bakeState = "disabled";
-        }
-        var indexMs = timer.Elapsed.TotalMilliseconds;
-        var added = 0;
-        foreach (var wall in walls)
-        {
-            if (_views.ContainsKey(wall)) continue;
-            _views[wall] = new WallViews();
-            added++;
-        }
-        if (added == 0) return;
-        _gate.Reset();
-        StartCellScan();
-        DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREACH_VIS_INDEX", ("walls", _views.Count), ("added", added), ("crossGroups", crossGroups), ("indexed", _entries.Count),
-            ("bake", _bakeState), ("bakeCells", _bake?.CellCount ?? 0), ("cellScan", _cellScan != null ? "worker" : "none"), ("indexMs", indexMs),
-            ("ms", timer.Elapsed.TotalMilliseconds)));
+        if (_bakeFailed) return;
+        if (_bake != null) return;
+        _bake = CullingBake.Open(out _bakeState);
+        if (_bake is not { } bake) return;
+        var cancel = _bakeIndexCancel = new CancellationTokenSource();
+        _bakeIndex = System.Threading.Tasks.Task.Run(() => bake.Index(cancel.Token));
     }
 
-    // Scans on a worker; the main thread only collects the result.
-    private void StartCellScan()
+    private void FinishBakeIndex()
     {
-        if (_cellScan != null || _bake == null) return;
-        var bake = _bake;
-        var walls = new List<LiveWall>();
-        foreach (var pair in _views)
-        {
-            if (pair.Value.Scanned) continue;
-            pair.Value.Scanned = true;
-            walls.Add(pair.Key);
-            if (walls.Count == CellScanBatch) break;
-        }
-        if (walls.Count == 0) return;
-        var regions = new List<(WallFrame, WallBox)>(walls.Count);
-        foreach (var wall in walls) regions.Add((wall.Frame, CellRegion(wall)));
-        var cancel = new CancellationTokenSource();
-        _cellScanCancel = cancel;
-        _cellScanWalls = walls;
-        _cellScan = System.Threading.Tasks.Task.Run(() =>
-        {
-            var timer = Stopwatch.StartNew();
-            var cells = bake.CellsNear(regions, cancel.Token);
-            _cellScanMs = timer.Elapsed.TotalMilliseconds;
-            return cells;
-        });
-    }
-
-    public void Poll() => CollectCellScan(false);
-
-    private void CollectCellScan(bool wait)
-    {
-        var scan = _cellScan;
-        if (scan == null) return;
-        if (!scan.IsCompleted && !wait) return;
-        _cellScan = null;
-        try
-        {
-            var result = scan.Result;
-            var total = 0;
-            for (var index = 0; index < _cellScanWalls.Count && index < result.Count; index++)
-            {
-                if (_views.TryGetValue(_cellScanWalls[index], out var views)) views.Cells = result[index];
-                total += result[index].Count;
-            }
-            DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREACH_VIS_CELLS", ("walls", result.Count), ("wallCells", total), ("workerMs", _cellScanMs), ("waited", wait)));
-        }
-        catch (Exception exception)
-        {
-            _log.LogError(TraceLine.Format("DD_BREACH_VIS_FAILED", ("stage", "cell-scan"), ("error", exception.GetBaseException().Message)));
-        }
-        StartCellScan();
+        var index = _bakeIndex!;
+        _bakeIndex = null;
+        if (!index.IsFaulted) return;
+        _log.LogError(TraceLine.Format("DD_BREACH_VIS_FAILED", ("stage", "cell-index"), ("error", index.Exception!.GetBaseException().Message)));
+        _bake!.Dispose();
+        _bake = null;
+        _bakeFailed = true;
+        _bakeState = "index-failed";
     }
 
     // The grid's memory must not be read after raid end, so wait for the worker without a timeout: it checks
     // the cancellation every 1024 cells (well under a millisecond).
-    private void StopCellScan()
+    private void StopBakeIndex()
     {
-        var scan = _cellScan;
-        _cellScan = null;
-        _cellScanCancel?.Cancel();
-        _cellScanCancel = null;
-        if (scan == null) return;
-        try { scan.Wait(); }
+        var index = _bakeIndex;
+        _bakeIndex = null;
+        _bakeIndexCancel?.Cancel();
+        _bakeIndexCancel = null;
+        if (index == null) return;
+        try { index.Wait(); }
         catch (AggregateException) { /* cancelled */ }
     }
 
@@ -259,16 +203,27 @@ internal sealed class BreachVisibility
         return new WallBox(min.U, max.U, min.V, max.V, 0, wall.Definition.Thickness).Grown(CellReach);
     }
 
-    public void Update(IReadOnlyList<LiveWall> walls, Camera camera)
+    // walls: the open ones.
+    public void Update(IReadOnlyList<LiveWall> walls)
     {
-        if (!_prepared) Prepare(walls);
-        RetryRecompute();
+        if (_selector == null) return;
+        if (_bakeIndex != null)
+        {
+            if (!_bakeIndex.IsCompleted) return;
+            FinishBakeIndex();
+            _gate.Reset();
+        }
+        RetryRecompute(1);
+        var now = Time.unscaledTime;
+        var revisions = RevisionKey(walls);
+        if (revisions == _revisions && !_gate.Due(now)) return;
+        _revisions = revisions;
+        var camera = Camera.main;
+        if (camera == null) return;
         var eye = camera.transform.position;
         var eyeVec = UnityMeshes.Vec(eye);
-        var key = RevisionKey(walls);
         if (UpdateHolds(walls, camera, eye)) _holdKey++;
-        key = key * 31 + _holdKey;
-        if (!_gate.ShouldUpdate(eyeVec, key, Time.unscaledTime))
+        if (!_gate.ShouldUpdate(eyeVec, revisions * 31 + _holdKey, now))
         {
             LogStats();
             return;
@@ -280,8 +235,9 @@ internal sealed class BreachVisibility
         var views = 0;
         foreach (var wall in walls)
         {
-            if (!IsOpen(wall) || !_views.TryGetValue(wall, out var wallViews)) continue;
+            if (!_views.TryGetValue(wall, out var wallViews)) _views[wall] = wallViews = new WallViews();
             Refresh(wall, wallViews);
+            if (_bakeIndex != null) break;
             var thickness = wall.Definition.Thickness;
             var depth = wall.Frame.Depth(eyeVec);
             foreach (var hole in wallViews.Holes)
@@ -305,7 +261,6 @@ internal sealed class BreachVisibility
         if (_added.Count >= 200) Diagnostics.HitchNotes.Note("breach-vis+" + _added.Count);
         foreach (var id in _added) Force(id);
         foreach (var id in _removed) Release(id);
-        RetryRecompute();
 
         var ms = timer.Elapsed.TotalMilliseconds;
         _updates++;
@@ -330,14 +285,14 @@ internal sealed class BreachVisibility
             _set.Clear(_removed);
             foreach (var id in _removed) Release(id);
         }
-        RetryRecompute();
+        RetryRecompute(int.MaxValue);
         _lastLoggedCount = -1;
         _gate.Reset();
     }
 
     public void Shutdown()
     {
-        StopCellScan();
+        StopBakeIndex();
         try { ReleaseAll(); }
         catch (Exception) { /* scenes already unloaded */ }
         if (_current == this) _current = null;
@@ -347,75 +302,66 @@ internal sealed class BreachVisibility
         _entries.Clear();
         _groups.Clear();
         _views.Clear();
+        _cellGroups.Clear();
         _pendingRecompute.Clear();
         _set = null;
         _selector = null;
-        _prepared = false;
         _forcedTotal = 0;
     }
 
-    private int IndexGroups()
+    // Every group once per raid, one per step: in one frame it took 220 to 350 ms on Factory.
+    public IEnumerator Index()
     {
         var mins = new List<Vec3>();
         var maxs = new List<Vec3>();
         var crossGroups = 0;
-        foreach (var group in PerfectCullingCrossSceneGroup.AllCrossGroups)
+        foreach (var group in PerfectCullingCrossSceneGroup.AllCrossGroups.ToManagedList())
         {
-            if (group == null || group.bakeGroups == null) continue;
+            if (group == null || group.bakeGroups is not { } groups) continue;
             crossGroups++;
             GroupForce? force = null;
-            for (var index = 0; index < group.bakeGroups.Length; index++)
+            for (var index = 0; index < groups.Length; index++)
             {
-                var bake = group.bakeGroups[index];
-                if (bake == null || !TryBounds(bake, out var bounds)) continue;
+                yield return null;
+                var bake = groups[index];
+                if (bake == null || !TryBounds(bake, out var min, out var max)) continue;
                 if (force == null)
                 {
-                    force = new GroupForce(group.bakeGroups.Length);
+                    force = new GroupForce(groups);
                     _groups[group] = force;
                 }
                 force.EntryOf[index] = _entries.Count;
-                _entries.Add(new Entry { Group = group, Index = index });
-                mins.Add(UnityMeshes.Vec(bounds.min));
-                maxs.Add(UnityMeshes.Vec(bounds.max));
+                _entries.Add(new Entry { Group = group, Force = force, Index = index });
+                mins.Add(min);
+                maxs.Add(max);
             }
         }
-        _selector = new BreachSelector(mins, maxs);
         _set = new ForcedSet(_entries.Count);
         _stamp = new int[_entries.Count];
         _stampId = 0;
-        _forcedTotal = 0;
-        return crossGroups;
+        if (_useBake) OpenBake();
+        else _bakeState = "disabled";
+        _selector = new BreachSelector(mins, maxs);
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_BREACH_VIS_INDEX", ("crossGroups", crossGroups), ("indexed", _entries.Count),
+            ("bake", _bakeState), ("bakeCells", _bake?.CellCount ?? 0), ("frame", Time.frameCount)));
     }
 
-    private static bool TryBounds(PerfectCullingBakeGroup bake, out Bounds bounds)
+    private static bool TryBounds(PerfectCullingBakeGroup bake, out Vec3 min, out Vec3 max)
     {
-        bounds = default;
-        var any = false;
+        var box = new InteropBox();
         if (bake.renderers != null)
             foreach (var renderer in bake.renderers)
-            {
-                if (renderer == null) continue;
-                var b = renderer.bounds;
-                if (b.size == Vector3.zero) continue;
-                if (any) bounds.Encapsulate(b);
-                else { bounds = b; any = true; }
-            }
+                if (renderer != null) box.Add(renderer.bounds);
         if (bake.cullingLightObjects != null)
         {
-            var radius = Mathf.Max(bake.lightBakeSize, 2f);
+            var radius = Math.Max(bake.lightBakeSize, 2f);
             foreach (var light in bake.cullingLightObjects)
-            {
-                if (light == null) continue;
-                var b = new Bounds(light.transform.position, Vector3.one * (2 * radius));
-                if (any) bounds.Encapsulate(b);
-                else { bounds = b; any = true; }
-            }
+                if (light != null) box.Add(UnityMeshes.Vec(light.transform.position), radius);
         }
-        return any;
+        min = box.Min;
+        max = box.Max;
+        return box.Any;
     }
-
-    private static bool IsOpen(LiveWall wall) =>
-        wall.IsOpen;
 
     // On-screen test with a wide margin (1 m + 60% of the distance, about 30 degrees beyond the view).
     private bool UpdateHolds(IReadOnlyList<LiveWall> walls, Camera camera, Vector3 eye)
@@ -425,8 +371,7 @@ internal sealed class BreachVisibility
         var changed = false;
         for (var index = 0; index < walls.Count; index++)
         {
-            var wall = walls[index];
-            if (!IsOpen(wall) || !_views.TryGetValue(wall, out var views)) continue;
+            if (!_views.TryGetValue(walls[index], out var views)) continue;
             foreach (var hole in views.Holes)
             {
                 var bounds = hole.World;
@@ -458,7 +403,7 @@ internal sealed class BreachVisibility
     {
         long key = 17;
         for (var index = 0; index < walls.Count; index++)
-            key = key * 1_000_003 + (IsOpen(walls[index]) ? walls[index].AppliedRevision + 1 : 0);
+            key = (key * 1_000_003 + walls[index].Ordinal) * 1_000_003 + walls[index].AppliedRevision;
         return key;
     }
 
@@ -466,19 +411,10 @@ internal sealed class BreachVisibility
     {
         if (views.Revision == wall.AppliedRevision) return;
         var timer = Stopwatch.StartNew();
-        if (_cellScan != null && _cellScanWalls.Contains(wall)) CollectCellScan(true);
-        else if (!views.Scanned && _bake != null)
-        {
-            views.Scanned = true;
-            views.Cells = _bake.CellsNear(wall.Frame, CellRegion(wall));
-        }
-        // The grid may load after the walls were ready: try again once a hole needs it.
-        if (_useBake && _bake == null && views.Cells.Count == 0)
-        {
-            _bake = CullingBake.Open(out _bakeState);
-            if (_bake != null)
-                foreach (var pair in _views) pair.Value.Cells = _bake.CellsNear(pair.Key.Frame, CellRegion(pair.Key));
-        }
+        // The grid may load after the groups were indexed: this wall is looked at again once its cells are.
+        if (_useBake && _bake == null) OpenBake();
+        if (_bakeIndex != null) return;
+        views.Cells ??= _bake?.CellsNear(wall.Frame, CellRegion(wall));
         views.Revision = wall.AppliedRevision;
         views.Holes.Clear();
         var probedCells = 0;
@@ -525,25 +461,39 @@ internal sealed class BreachVisibility
         return result;
     }
 
+    // 512 = AggressiveOptimization, a name older APIs lack: .NET would otherwise compile the long loop again halfway.
+    [MethodImpl((MethodImplOptions)512)]
     private List<int>? Candidates(WallViews views, WallBox probe, ref int probedCells)
     {
-        if (_bake == null) return null;
+        if (_bake == null || views.Cells == null) return null;
+        _probed.Clear();
+        foreach (var (cell, box) in views.Cells)
+            if (box.Overlaps(probe)) _probed.Add(CellGroups(cell));
+        probedCells += _probed.Count;
+        if (_probed.Count == 0) return null;
         var result = new List<int>();
         _stampId++;
-        _collecting = result;
-        var cells = 0;
-        try
-        {
-            foreach (var (cell, box) in views.Cells)
+        foreach (var ids in _probed)
+            foreach (var id in ids)
             {
-                if (!box.Overlaps(probe)) continue;
-                cells++;
-                _bake.Visible(cell, _collect);
+                if (_stamp[id] == _stampId) continue;
+                _stamp[id] = _stampId;
+                result.Add(id);
             }
-        }
+        return result;
+    }
+
+    private readonly List<int[]> _probed = new();
+
+    private int[] CellGroups(int cell)
+    {
+        if (_cellGroups.TryGetValue(cell, out var known)) return known;
+        var found = new List<int>();
+        _stampId++;
+        _collecting = found;
+        try { _bake!.Visible(cell, _collect); }
         finally { _collecting = null; }
-        probedCells += cells;
-        return cells == 0 ? null : result;
+        return _cellGroups[cell] = found.ToArray();
     }
 
     private void Collect(PerfectCullingCrossSceneGroup group, ReadOnlySpan<ushort> indices)
@@ -562,14 +512,14 @@ internal sealed class BreachVisibility
     private void Force(int id)
     {
         var entry = _entries[id];
-        var force = _groups[entry.Group];
+        var force = entry.Force;
         if (!force.Flags[entry.Index])
         {
             force.Flags[entry.Index] = true;
             force.Forced++;
             _forcedTotal++;
         }
-        var bake = entry.Group.bakeGroups[entry.Index];
+        var bake = force.Groups[entry.Index];
         if (bake.isGroupEnabled) return;
         bake.IsEnabled = true;
         _toggledOn++;
@@ -578,7 +528,8 @@ internal sealed class BreachVisibility
     private void Release(int id)
     {
         var entry = _entries[id];
-        if (_groups.TryGetValue(entry.Group, out var force) && force.Flags[entry.Index])
+        var force = entry.Force;
+        if (force.Flags[entry.Index])
         {
             force.Flags[entry.Index] = false;
             force.Forced--;
@@ -588,7 +539,7 @@ internal sealed class BreachVisibility
         _pendingRecompute.Add(entry.Group);
     }
 
-    private void RetryRecompute()
+    private void RetryRecompute(int most)
     {
         if (_pendingRecompute.Count == 0) return;
         _recomputed.Clear();
@@ -602,6 +553,7 @@ internal sealed class BreachVisibility
             try { group.RecomputeSwitchQueuesMT(); }
             finally { Il2CppSystem.Threading.Monitor.Exit(gate); }
             _recomputed.Add(group);
+            if (_recomputed.Count >= most) break;
         }
         foreach (var group in _recomputed) _pendingRecompute.Remove(group);
     }
@@ -635,7 +587,7 @@ internal sealed class BreachVisibility
             if (!current._groups.TryGetValue(group, out var force) || force.Forced == 0) return;
             var queue = group._queueDeactivate;
             if (queue == null || queue.Count == 0) return;
-            var buffer = queue.Buffer;
+            var buffer = queue.Buffer.Cast<Il2CppStructArray<ushort>>().AsSpan();
             var count = queue.Count;
             var kept = 0;
             var flags = force.Flags;
@@ -668,7 +620,7 @@ internal sealed class BreachVisibility
             var frame = Time.frameCount;
             if (frame - force.CheckedFrame < SafetyNetFrames) return;
             force.CheckedFrame = frame;
-            var groups = group.bakeGroups;
+            var groups = force.Groups;
             var flags = force.Flags;
             for (var index = 0; index < flags.Length; index++)
             {

@@ -38,12 +38,15 @@ internal sealed class RebuildPipeline
 
     public void PollBakes()
     {
+        var timer = Stopwatch.StartNew();
         for (var i = _bakes.Count - 1; i >= 0; i--)
         {
             var bake = _bakes[i];
             if (!bake.Work.IsCompleted) continue;
             _bakes.RemoveAt(i);
             FinishBake(bake, false);
+            // The other walls of the same blast open a frame later.
+            if (timer.Elapsed.TotalMilliseconds > RaidWork.FrameMs) return;
         }
     }
 

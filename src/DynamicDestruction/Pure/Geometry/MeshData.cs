@@ -7,7 +7,9 @@ namespace DynamicDestruction.Pure.Geometry;
 public sealed class MeshData
 {
     private byte[][] _streams;
-    private readonly List<Vec3> _positions;
+    private readonly int _positionStream;
+    private readonly int _positionOffset;
+    private readonly int _positionStride;
 
     public MeshData(string name, VertexLayout layout, int vertexCount, byte[][] streams, List<List<int>> subMeshes)
     {
@@ -19,14 +21,10 @@ public sealed class MeshData
         VertexCount = vertexCount;
         _streams = streams;
         SubMeshes = subMeshes;
-        _positions = new List<Vec3>(vertexCount + 64);
         var position = layout.Find(VertexSlot.Position)!.Value;
-        for (var vertex = 0; vertex < vertexCount; vertex++)
-        {
-            var at = vertex * layout.Strides[position.Stream] + position.Offset;
-            var data = _streams[position.Stream];
-            _positions.Add(new Vec3(BitConverter.ToSingle(data, at), BitConverter.ToSingle(data, at + 4), BitConverter.ToSingle(data, at + 8)));
-        }
+        _positionStream = position.Stream;
+        _positionOffset = position.Offset;
+        _positionStride = layout.Strides[position.Stream];
         foreach (var triangles in subMeshes)
         {
             if (triangles.Count % 3 != 0) throw new ArgumentException("Sub-mesh index count is not a multiple of 3.");
@@ -51,6 +49,12 @@ public sealed class MeshData
         for (var stream = 0; stream < streams.Length; stream++)
         {
             var size = asset.VertexCount * layout.Strides[stream];
+            // Source meshes are never written to, so a lone stream can stay the asset's own.
+            if (size == data.Length)
+            {
+                streams[stream] = data;
+                continue;
+            }
             streams[stream] = new byte[size];
             Buffer.BlockCopy(data, offsets[stream], streams[stream], 0, size);
         }
@@ -117,7 +121,24 @@ public sealed class MeshData
         return new MeshData(Name, Layout, VertexCount, streams, subMeshes);
     }
 
-    public Vec3 Position(int vertex) => _positions[vertex];
+    // As stored (Float32), so geometry sees exactly what the GPU will.
+    public Vec3 Position(int vertex)
+    {
+        if ((uint)vertex >= (uint)VertexCount) throw new ArgumentOutOfRangeException(nameof(vertex));
+        var data = _streams[_positionStream];
+        var at = vertex * _positionStride + _positionOffset;
+        return new Vec3(BitConverter.ToSingle(data, at), BitConverter.ToSingle(data, at + 4), BitConverter.ToSingle(data, at + 8));
+    }
+
+    public long Bytes
+    {
+        get
+        {
+            var bytes = TriangleCount * 12L;
+            foreach (var stream in _streams) bytes += stream.Length;
+            return bytes;
+        }
+    }
 
     public int TriangleCount
     {
@@ -164,11 +185,6 @@ public sealed class MeshData
             for (var component = 0; component < attribute.Dimension; component++)
                 VertexCodec.Write(data, at + component * size, attribute.Format, source[component]);
         }
-        // Cache the position as stored (Float32), so geometry sees exactly what the GPU will.
-        var position = Layout.Find(VertexSlot.Position)!.Value;
-        var bytes = _streams[position.Stream];
-        var p = vertex * Layout.Strides[position.Stream] + position.Offset;
-        _positions.Add(new Vec3(BitConverter.ToSingle(bytes, p), BitConverter.ToSingle(bytes, p + 4), BitConverter.ToSingle(bytes, p + 8)));
         VertexCount++;
         return vertex;
     }

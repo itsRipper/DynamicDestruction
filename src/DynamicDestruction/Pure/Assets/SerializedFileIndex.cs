@@ -119,8 +119,9 @@ public sealed class SerializedFileIndex
     public byte[] ReadObjectPrefix(Stream stream, SerializedObjectInfo info, int count) =>
         ReadExactly(stream, info.ByteStart, (int)Math.Min(count, info.ByteSize));
 
-    public static FileStream OpenShared(string path) =>
-        new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.RandomAccess);
+    // buffer 1 (none) for whole objects: the buffer itself would be the larger part of what loading a mesh allocates.
+    public static FileStream OpenShared(string path, int buffer = 1 << 16) =>
+        new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, buffer, FileOptions.RandomAccess);
 
     public static byte[] ReadExactly(Stream stream, long offset, int count)
     {

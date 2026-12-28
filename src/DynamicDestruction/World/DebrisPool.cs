@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using BepInEx.Logging;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Debris;
@@ -26,7 +28,13 @@ internal sealed class DebrisPool
     private const float MaxPushSpeed = 10f;
     // Everything layer 20 collides with (EFT collision matrix): what a resting chunk can lie on.
     private const int SupportMask = (1 << 9) | (1 << 11) | (1 << 12) | (1 << 18) | (1 << 21) | (1 << 23) | (1 << 30);
-    private const int SupportChecksPerFrame = 6;
+    private const int SupportChecks = 6;
+    // A physics step: nothing moves in between.
+    private const float SupportInterval = 0.02f;
+    private const int SpawnFrames = 8;
+    private const double SpawnMs = 2;
+    // The shadow of a smaller crumb is not worth a draw call.
+    private const float ShadowSize = 0.12f;
     // Debris that came to rest stays until the budget recycles it;
     // what is still moving keeps the configured lifetime, so nothing lost keeps simulating.
     private const double SettledSeconds = 1800;
@@ -45,6 +53,9 @@ internal sealed class DebrisPool
     private readonly List<int> _expired = new();
     private readonly Random _rotation = new(5);
     private GameObject? _root;
+    private readonly Queue<Pending> _spawns = new();
+    private int _spawnsPerFrame;
+    private float _nextSupport;
     private int _spawned;
     private int _supportCursor;
     private int _unsupported;
@@ -62,6 +73,19 @@ internal sealed class DebrisPool
     private float _hardest;
 
     public event Action<Vector3, DebrisMaterial>? Landed;
+
+    private readonly struct Pending
+    {
+        public Pending(SlabPiece? slab, DebrisPiece piece, DebrisProfile profile, Material? material, int generation, Predicate<Collider>? wall) =>
+            (Slab, Piece, Profile, Material, Generation, Wall) = (slab, piece, profile, material, generation, wall);
+
+        public SlabPiece? Slab { get; }
+        public DebrisPiece Piece { get; }
+        public DebrisProfile Profile { get; }
+        public Material? Material { get; }
+        public int Generation { get; }
+        public Predicate<Collider>? Wall { get; }
+    }
 
     private sealed class Chunk
     {
@@ -165,55 +189,30 @@ internal sealed class DebrisPool
 
     public int Live => _slots.LiveCount;
 
-    public void Spawn(IReadOnlyList<DebrisPiece> pieces, DebrisProfile profile, Material? material, int generation = 0, Predicate<Collider>? wall = null)
+    // Everything first use would otherwise build in the frame of an explosion.
+    public IEnumerator Warm()
     {
-        if (pieces.Count == 0 || _slots.Capacity == 0) return;
-        var now = Time.time;
-        var flatness = Mathf.Clamp((float)profile.Flatness, 0.05f, 1f);
-        var flatKey = Mathf.RoundToInt(flatness * 20);
-        var physics = Physics(profile);
-        foreach (var piece in pieces)
+        foreach (var material in (DebrisMaterial[])Enum.GetValues(typeof(DebrisMaterial)))
         {
-            var slot = _slots.Acquire(now, _lifetime * (0.8f + 0.4f * (float)_rotation.NextDouble()));
-            if (slot < 0) break;
-            var chunk = _chunks[slot] ??= Create(slot);
-            var go = chunk.GameObject;
-            go.SetActive(false);
-            chunk.Wake();
-            go.transform.SetPositionAndRotation(UnityMeshes.Vector(piece.Position),
-                Quaternion.Euler((float)_rotation.NextDouble() * 360f, (float)_rotation.NextDouble() * 360f, (float)_rotation.NextDouble() * 360f));
-            chunk.Size = (float)piece.Size;
-            chunk.Sink = chunk.Size * 0.45f;
-            chunk.Profile = profile;
-            chunk.Generation = generation;
-            go.transform.localScale = Vector3.one * chunk.Size;
-            var shape = Shape(piece.Shape, flatKey, flatness);
-            chunk.Filter.sharedMesh = shape;
-            if (material != null) chunk.Renderer.sharedMaterial = material;
-            if (!ReferenceEquals(chunk.Collider.sharedMesh, shape)) chunk.Collider.sharedMesh = shape;
-            chunk.Collider.sharedMaterial = physics;
-            chunk.Body.mass = Mathf.Max(0.05f, (float)piece.Mass);
-            chunk.Body.drag = (float)profile.Drag;
-            go.SetActive(true);
-            chunk.Simulate();
-            if (wall != null) IgnoreWall(chunk, UnityMeshes.Vector(piece.Position), Vector3.one * chunk.Size, wall, now);
-            chunk.Body.velocity = UnityMeshes.Vector(piece.Velocity);
-            chunk.Body.angularVelocity = UnityMeshes.Vector(piece.AngularVelocity);
-            _spawned++;
+            var profile = DebrisProfile.For(material);
+            Physics(profile);
+            for (var variant = 0; variant < DebrisPlanner.ShapeVariants; variant++)
+            {
+                Shape(variant, profile);
+                yield return null;
+            }
+        }
+        for (var slot = 0; slot < _chunks.Length; slot++)
+        {
+            _chunks[slot] ??= Create(slot);
+            yield return null;
         }
     }
 
-    private void IgnoreWall(Chunk chunk, Vector3 centre, Vector3 size, Predicate<Collider> wall, float now)
+    public void Spawn(IReadOnlyList<DebrisPiece> pieces, DebrisProfile profile, Material? material, int generation = 0, Predicate<Collider>? wall = null)
     {
-        var count = UnityEngine.Physics.OverlapBoxNonAlloc(centre, size * 0.5f + new Vector3(0.05f, 0.05f, 0.05f), _overlaps, Quaternion.identity,
-            SupportMask, QueryTriggerInteraction.Ignore);
-        for (var i = 0; i < count; i++)
-        {
-            if (!wall(_overlaps[i])) continue;
-            UnityEngine.Physics.IgnoreCollision(chunk.Collider, _overlaps[i], true);
-            chunk.Ignored.Add(_overlaps[i]);
-        }
-        chunk.ClearAt = now + ClearWallSeconds;
+        foreach (var piece in pieces) _spawns.Enqueue(new Pending(null, piece, profile, material, generation, wall));
+        Spread();
     }
 
     // Spawns pieces of the wall itself (CellDebris): each slab gets its own mesh (the cell outline extruded
@@ -221,151 +220,113 @@ internal sealed class DebrisPool
     // convex collider of the same mesh. Starts exactly where the wall was.
     public void SpawnSlabs(IReadOnlyList<SlabPiece> pieces, DebrisProfile profile, Material? material, Predicate<Collider> wall)
     {
-        if (pieces.Count == 0 || _slots.Capacity == 0) return;
-        var now = Time.time;
-        var physics = Physics(profile);
-        foreach (var piece in pieces)
-        {
-            // Slabs live longer than crumbs: they are the wall.
-            var slot = _slots.Acquire(now, _lifetime * (1.4f + 0.4f * (float)_rotation.NextDouble()));
-            if (slot < 0) break;
-            var chunk = _chunks[slot] ??= Create(slot);
-            var go = chunk.GameObject;
-            go.SetActive(false);
-            chunk.Wake();
-            go.transform.SetPositionAndRotation(UnityMeshes.Vector(piece.Centre), Quaternion.identity);
-            chunk.Size = 1f;
-            chunk.Sink = (float)Math.Min(0.3, piece.Radius * 0.5);
-            chunk.Profile = profile;
-            chunk.Generation = 0;
-            go.transform.localScale = Vector3.one;
-            var mesh = chunk.Own ??= new Mesh { name = "DD_Slab_" + slot };
-            FillSlab(mesh, piece);
-            chunk.Filter.sharedMesh = mesh;
-            if (material != null) chunk.Renderer.sharedMaterial = material;
-            // Re-assigning makes PhysX cook the changed mesh (a few dozen vertices).
-            chunk.Collider.sharedMesh = null;
-            chunk.Collider.sharedMesh = mesh;
-            chunk.Collider.sharedMaterial = physics;
-            chunk.Body.mass = Mathf.Max(0.2f, (float)piece.Mass);
-            chunk.Body.drag = 0.05f;
-            go.SetActive(true);
-            chunk.Simulate();
-            IgnoreWall(chunk, UnityMeshes.Vector(piece.Centre) + mesh.bounds.center, mesh.bounds.size, wall, now);
-            // Falls at once; at least the exit speed out of the wall plane.
-            var velocity = UnityMeshes.Vector(piece.Velocity);
-            var exit = UnityMeshes.Vector(piece.ExitVelocity);
-            var outward = Vector3.Dot(velocity, exit.normalized);
-            if (outward < exit.magnitude) velocity += exit.normalized * (exit.magnitude - outward);
-            chunk.Body.velocity = velocity;
-            chunk.Body.angularVelocity = UnityMeshes.Vector(piece.AngularVelocity);
-            _spawned++;
-        }
+        foreach (var piece in pieces) _spawns.Enqueue(new Pending(piece, default, profile, material, 0, wall));
+        Spread();
     }
 
-    private static Vector2 Uv(SlabPiece piece, int index) => piece.SkinUv != null
-        ? new Vector2(piece.SkinUv[index * 2], piece.SkinUv[index * 2 + 1])
-        : new Vector2((float)piece.Outline[index].U, (float)piece.Outline[index].V);
+    // Each piece costs a collider cook and an overlap test. One blast's pieces appear over a few frames instead of
+    // stopping one, and never later than SpawnFrames.
+    private void Spread() => _spawnsPerFrame = Math.Max(_spawnsPerFrame, (_spawns.Count + SpawnFrames - 1) / SpawnFrames);
 
-    private static Color32 Colour(SlabPiece piece, int index)
+    private void SpawnPending(float now)
     {
-        if (piece.SkinColour == null) return new Color32(255, 255, 255, 255);
-        var c = piece.SkinColour;
-        return new Color(c[index * 4], c[index * 4 + 1], c[index * 4 + 2], c[index * 4 + 3]);
+        var timer = Stopwatch.StartNew();
+        for (var done = 0; _spawns.Count != 0 && (done < _spawnsPerFrame || timer.Elapsed.TotalMilliseconds < SpawnMs); done++)
+        {
+            var pending = _spawns.Dequeue();
+            if (_slots.Capacity == 0) continue;
+            if (pending.Slab != null) SpawnSlab(pending.Slab, pending, now);
+            else SpawnPiece(pending.Piece, pending, now);
+        }
+        if (_spawns.Count == 0) _spawnsPerFrame = 0;
     }
 
-    private static void FillSlab(Mesh mesh, SlabPiece piece)
+    private void SpawnPiece(DebrisPiece piece, Pending pending, float now)
     {
-        var n = piece.Front.Length;
-        var vertices = new Vector3[n * 6];
-        var normals = new Vector3[n * 6];
-        var uvs = new Vector2[n * 6];
-        var colors = new Color32[n * 6];
-        var triangles = new List<int>((n - 2) * 6 + n * 6);
-        var wallNormal = UnityMeshes.Vector(piece.Normal);
-        // Faces: front (looks against the wall normal), back (along it); same ring order.
-        for (var index = 0; index < n; index++)
+        var profile = pending.Profile;
+        var slot = _slots.Acquire(now, _lifetime * (0.8f + 0.4f * (float)_rotation.NextDouble()));
+        if (slot < 0) return;
+        var chunk = _chunks[slot] ??= Create(slot);
+        var go = chunk.GameObject;
+        go.SetActive(false);
+        chunk.Wake();
+        var position = UnityMeshes.Vector(piece.Position);
+        go.transform.SetPositionAndRotation(position,
+            Quaternion.Euler((float)_rotation.NextDouble() * 360f, (float)_rotation.NextDouble() * 360f, (float)_rotation.NextDouble() * 360f));
+        chunk.Size = (float)piece.Size;
+        chunk.Sink = chunk.Size * 0.45f;
+        chunk.Profile = profile;
+        chunk.Generation = pending.Generation;
+        go.transform.localScale = UnityMeshes.Uniform(chunk.Size);
+        var shape = Shape(piece.Shape, profile);
+        chunk.Filter.sharedMesh = shape;
+        if (pending.Material != null) chunk.Renderer.sharedMaterial = pending.Material;
+        chunk.Renderer.shadowCastingMode = chunk.Size < ShadowSize ? ShadowCastingMode.Off : ShadowCastingMode.On;
+        if (chunk.Collider.sharedMesh != shape) chunk.Collider.sharedMesh = shape;
+        chunk.Collider.sharedMaterial = Physics(profile);
+        chunk.Body.mass = Mathf.Max(0.05f, (float)piece.Mass);
+        chunk.Body.drag = (float)profile.Drag;
+        go.SetActive(true);
+        chunk.Simulate();
+        if (pending.Wall != null) IgnoreWall(chunk, position, UnityMeshes.Uniform(chunk.Size * 0.5f + 0.05f), pending.Wall, now);
+        chunk.Body.velocity = UnityMeshes.Vector(piece.Velocity);
+        chunk.Body.angularVelocity = UnityMeshes.Vector(piece.AngularVelocity);
+        _spawned++;
+    }
+
+    private void SpawnSlab(SlabPiece piece, Pending pending, float now)
+    {
+        // Slabs live longer than crumbs: they are the wall.
+        var slot = _slots.Acquire(now, _lifetime * (1.4f + 0.4f * (float)_rotation.NextDouble()));
+        if (slot < 0) return;
+        var chunk = _chunks[slot] ??= Create(slot);
+        var go = chunk.GameObject;
+        go.SetActive(false);
+        chunk.Wake();
+        go.transform.SetPositionAndRotation(UnityMeshes.Vector(piece.Centre), Quaternion.identity);
+        chunk.Size = 1f;
+        chunk.Sink = (float)Math.Min(0.3, piece.Radius * 0.5);
+        chunk.Profile = pending.Profile;
+        chunk.Generation = 0;
+        go.transform.localScale = UnityMeshes.Uniform(1);
+        var mesh = chunk.Own ??= new Mesh { name = "DD_Slab_" + slot };
+        UnityMeshes.Fill(mesh, ShapeMesh.Slab(piece));
+        chunk.Filter.sharedMesh = mesh;
+        if (pending.Material != null) chunk.Renderer.sharedMaterial = pending.Material;
+        chunk.Renderer.shadowCastingMode = ShadowCastingMode.On;
+        // Re-assigning makes PhysX cook the changed mesh (a few dozen vertices).
+        chunk.Collider.sharedMesh = null;
+        chunk.Collider.sharedMesh = mesh;
+        chunk.Collider.sharedMaterial = Physics(pending.Profile);
+        chunk.Body.mass = Mathf.Max(0.2f, (float)piece.Mass);
+        chunk.Body.drag = 0.05f;
+        go.SetActive(true);
+        chunk.Simulate();
+        var bounds = mesh.bounds;
+        var margin = new Vec3(0.05, 0.05, 0.05);
+        IgnoreWall(chunk, UnityMeshes.Vector(piece.Centre + UnityMeshes.Vec(bounds.center)), UnityMeshes.Vector(UnityMeshes.Vec(bounds.extents) + margin), pending.Wall!, now);
+        // Falls at once; at least the exit speed out of the wall plane.
+        var velocity = piece.Velocity;
+        var exit = piece.ExitVelocity.Length;
+        var outward = piece.ExitVelocity.Normalized();
+        if (velocity.Dot(outward) < exit) velocity += outward * (exit - velocity.Dot(outward));
+        chunk.Body.velocity = UnityMeshes.Vector(velocity);
+        chunk.Body.angularVelocity = UnityMeshes.Vector(piece.AngularVelocity);
+        _spawned++;
+    }
+
+    private void IgnoreWall(Chunk chunk, Vector3 centre, Vector3 reach, Predicate<Collider> wall, float now)
+    {
+        var count = UnityEngine.Physics.OverlapBoxNonAlloc(centre, reach, _overlaps, Quaternion.identity,
+            SupportMask, QueryTriggerInteraction.Ignore);
+        for (var i = 0; i < count; i++)
         {
-            vertices[index] = UnityMeshes.Vector(piece.Front[index]);
-            vertices[n + index] = UnityMeshes.Vector(piece.Back[index]);
-            normals[index] = -wallNormal;
-            normals[n + index] = wallNormal;
-            uvs[index] = uvs[n + index] = Uv(piece, index);
-            colors[index] = colors[n + index] = Colour(piece, index);
+            var other = _overlaps[i];
+            if (!wall(other)) continue;
+            UnityEngine.Physics.IgnoreCollision(chunk.Collider, other, true);
+            chunk.Ignored.Add(other);
         }
-        // Texture density of the wall's surface, to continue it through the slab's sides.
-        var perMetre = 1f;
-        if (piece.SkinUv != null)
-        {
-            float texture = 0, metres = 0;
-            for (var index = 0; index < n; index++)
-            {
-                var next = (index + 1) % n;
-                texture += (Uv(piece, next) - Uv(piece, index)).magnitude;
-                metres += (float)(piece.Outline[next] - piece.Outline[index]).Length;
-            }
-            if (metres > 1e-4f && texture > 1e-6f) perMetre = texture / metres;
-        }
-        // The ring is counter-clockwise in (u, v); whether that faces the front depends on the frame's
-        // handedness, so the winding is chosen from the geometry.
-        var a = vertices[0];
-        var cross = Vector3.Cross(vertices[1] - a, vertices[2] - a);
-        var ringFacesNormal = Vector3.Dot(cross, wallNormal) > 0;
-        for (var index = 1; index + 1 < n; index++)
-        {
-            if (ringFacesNormal)
-            {
-                triangles.Add(0); triangles.Add(index + 1); triangles.Add(index);
-                triangles.Add(n); triangles.Add(n + index); triangles.Add(n + index + 1);
-            }
-            else
-            {
-                triangles.Add(0); triangles.Add(index); triangles.Add(index + 1);
-                triangles.Add(n); triangles.Add(n + index + 1); triangles.Add(n + index);
-            }
-        }
-        // Sides: one quad per edge, flat normal, texture along the edge x through the wall.
-        var at = n * 2;
-        var depth = (piece.Back[0] - piece.Front[0]).Length;
-        for (var index = 0; index < n; index++)
-        {
-            var next = (index + 1) % n;
-            var f0 = vertices[index];
-            var f1 = vertices[next];
-            var b0 = vertices[n + index];
-            var b1 = vertices[n + next];
-            var outward = Vector3.Cross(f1 - f0, b0 - f0).normalized;
-            if (Vector3.Dot(outward, (f0 + f1) * 0.5f) < 0) outward = -outward;
-            var length = (f1 - f0).magnitude;
-            vertices[at] = f0; vertices[at + 1] = f1; vertices[at + 2] = b1; vertices[at + 3] = b0;
-            for (var k = 0; k < 4; k++) normals[at + k] = outward;
-            var u0 = Uv(piece, index);
-            var u1 = Uv(piece, next);
-            var across = new Vector2(-(u1 - u0).y, (u1 - u0).x).normalized * ((float)depth * perMetre);
-            uvs[at] = u0; uvs[at + 1] = u1; uvs[at + 2] = u1 + across; uvs[at + 3] = u0 + across;
-            colors[at] = colors[at + 3] = Colour(piece, index);
-            colors[at + 1] = colors[at + 2] = Colour(piece, next);
-            var faceNormal = Vector3.Cross(f1 - f0, b1 - f0);
-            if (Vector3.Dot(faceNormal, outward) > 0)
-            {
-                triangles.Add(at); triangles.Add(at + 1); triangles.Add(at + 2);
-                triangles.Add(at); triangles.Add(at + 2); triangles.Add(at + 3);
-            }
-            else
-            {
-                triangles.Add(at); triangles.Add(at + 2); triangles.Add(at + 1);
-                triangles.Add(at); triangles.Add(at + 3); triangles.Add(at + 2);
-            }
-            at += 4;
-        }
-        mesh.Clear();
-        mesh.vertices = vertices;
-        mesh.normals = normals;
-        mesh.uv = uvs;
-        mesh.colors32 = colors;
-        mesh.triangles = triangles.ToArray();
-        mesh.RecalculateTangents();
-        mesh.RecalculateBounds();
+        chunk.ClearAt = now + ClearWallSeconds;
     }
 
     // Pushes live chunks near an explosion (velocity change, falls off with distance). Chunks behind static
@@ -407,8 +368,9 @@ internal sealed class DebrisPool
 
     public void Tick(float now)
     {
-        if (_slots.LiveCount == 0) return;
+        if (_slots.LiveCount == 0 && _spawns.Count == 0) return;
         if (_contactCount > 0) Contacts(now);
+        SpawnPending(now);
         for (var slot = 0; slot < _chunks.Length; slot++)
         {
             var chunk = _chunks[slot];
@@ -426,10 +388,14 @@ internal sealed class DebrisPool
             }
             if (!chunk.Fading) chunk.BeginFade();
             var k = left / FadeSeconds;
-            chunk.GameObject.transform.localScale = Vector3.one * (chunk.Size * k);
+            chunk.GameObject.transform.localScale = UnityMeshes.Uniform(chunk.Size * k);
             chunk.GameObject.transform.position = chunk.FadeFrom - Vector3.up * (chunk.Sink * (1 - k));
         }
-        CheckSupport();
+        if (now >= _nextSupport)
+        {
+            _nextSupport = now + SupportInterval;
+            CheckSupport();
+        }
         _expired.Clear();
         _slots.Expired(now, _expired);
         foreach (var slot in _expired)
@@ -497,12 +463,12 @@ internal sealed class DebrisPool
     }
 
     // A still chunk with nothing under it hangs in the air (what it lay on was cut, hidden or swapped without
-    // PhysX waking it). A few still chunks per frame are checked for support (Underneath); unsupported ones
+    // PhysX waking it). A few still chunks at a time are checked for support (Underneath); unsupported ones
     // are woken and nudged down.
     private void CheckSupport()
     {
         if (_chunks.Length == 0) return;
-        for (var step = 0; step < SupportChecksPerFrame; step++)
+        for (var step = 0; step < SupportChecks; step++)
         {
             _supportCursor = (_supportCursor + 1) % _chunks.Length;
             var chunk = _chunks[_supportCursor];
@@ -558,6 +524,7 @@ internal sealed class DebrisPool
             if (material != null) UnityEngine.Object.Destroy(material);
         _physics.Clear();
         Array.Clear(_chunks, 0, _chunks.Length);
+        _spawns.Clear();
     }
 
     private Chunk Create(int slot)
@@ -572,32 +539,23 @@ internal sealed class DebrisPool
         return new Chunk(go);
     }
 
-    private Mesh Shape(int variant, int flatKey, float flatness)
+    private Mesh Shape(int variant, DebrisProfile profile)
     {
-        var key = (variant, flatKey);
+        var flatness = Math.Clamp((float)profile.Flatness, 0.05f, 1f);
+        var key = (variant, (int)Math.Round(flatness * 20));
         if (_meshes.TryGetValue(key, out var mesh) && mesh != null) return mesh;
         var (positions, normals, uvs) = ChunkShape.Generate(variant, flatness);
-        mesh = new Mesh { name = "DD_Chunk_" + variant + "_" + flatKey };
-        var vertices = new Vector3[positions.Length];
-        var normalArray = new Vector3[positions.Length];
-        var uvArray = new Vector2[positions.Length];
-        var colors = new Color32[positions.Length];
-        var indices = new int[positions.Length];
+        var shape = new ShapeMesh();
         for (var index = 0; index < positions.Length; index++)
         {
-            vertices[index] = UnityMeshes.Vector(positions[index]);
-            normalArray[index] = UnityMeshes.Vector(normals[index]);
-            uvArray[index] = new Vector2((float)uvs[index].U, (float)uvs[index].V);
-            colors[index] = new Color32(255, 255, 255, 255);
-            indices[index] = index;
+            shape.Positions.Add(positions[index]);
+            shape.Normals.Add(normals[index]);
+            shape.Uvs.Add(uvs[index]);
+            shape.Colours.Add((1, 1, 1, 1));
+            shape.Triangles.Add(index);
         }
-        mesh.vertices = vertices;
-        mesh.normals = normalArray;
-        mesh.uv = uvArray;
-        mesh.colors32 = colors;
-        mesh.triangles = indices;
-        mesh.RecalculateTangents();
-        mesh.RecalculateBounds();
+        mesh = new Mesh { name = "DD_Chunk_" + key.variant + "_" + key.Item2 };
+        UnityMeshes.Fill(mesh, shape);
         // Stays readable: the convex collider is cooked from it (once, here, not per spawn).
         mesh.UploadMeshData(false);
         UnityEngine.Physics.BakeMesh(mesh.GetEntityId(), true);

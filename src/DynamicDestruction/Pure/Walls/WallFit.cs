@@ -288,8 +288,9 @@ public static class WallFit
                 var a = part.LocalToWorld.Point(mesh.Position(sub[t]));
                 var b = part.LocalToWorld.Point(mesh.Position(sub[t + 1]));
                 var c = part.LocalToWorld.Point(mesh.Position(sub[t + 2]));
-                foreach (var p in new[] { a, b, c })
+                for (var corner = 0; corner < 3; corner++)
                 {
+                    var p = corner == 0 ? a : corner == 1 ? b : c;
                     var q = frame.Project(p);
                     var depth = frame.Depth(p);
                     min = new Point2(Math.Min(min.U, q.U), Math.Min(min.V, q.V));
@@ -539,8 +540,12 @@ public static class WallFit
             if (!buckets.TryGetValue(key, out var plane)) buckets[key] = plane = new Plane { Facing = face.Facing };
             plane.Area += face.Area;
             plane.DepthSum += face.Depth * face.Area;
-            foreach (var use in parts[face.Part].Uses)
+            var uses = parts[face.Part].Uses;
+            for (var index = 0; index < uses.Count; index++)
+            {
+                var use = uses[index];
                 plane.Roles[use] = (plane.Roles.TryGetValue(use, out var sum) ? sum : 0) + face.Area;
+            }
         }
         var sorted = new List<Plane>(buckets.Values);
         foreach (var plane in sorted) plane.Depth = plane.DepthSum / plane.Area;
@@ -566,8 +571,8 @@ public static class WallFit
 
     internal static bool Uses(SurgeryPart part, PartRole role)
     {
-        foreach (var use in part.Uses)
-            if (use == role) return true;
+        for (var index = 0; index < part.Uses.Count; index++)
+            if (part.Uses[index] == role) return true;
         return false;
     }
 
@@ -575,9 +580,7 @@ public static class WallFit
     {
         var signed = (pb - pa).Cross(pc - pa);
         if (Math.Abs(signed) < 1e-12) return 0;
-        var triangle = signed > 0 ? new[] { pa, pb, pc } : new[] { pa, pc, pb };
-        try { return new ConvexPolygon2(triangle).Intersect(region)?.Area ?? 0; }
-        catch (ArgumentException) { return 0; }
+        return signed > 0 ? region.OverlapArea(pa, pb, pc) : region.OverlapArea(pa, pc, pb);
     }
 
     private static double[] ToArray(Vec3 v) => new[] { Math.Round(v.X, 6), Math.Round(v.Y, 6), Math.Round(v.Z, 6) };

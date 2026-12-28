@@ -52,7 +52,9 @@ public sealed class FeatureHost
                 StartFeatures(world!);
                 break;
             case RaidTransition.Started:
-                if (_scope != null) GameStarted?.Invoke(_scope);
+                if (_scope == null) break;
+                _scope.Started = true;
+                GameStarted?.Invoke(_scope);
                 break;
             case RaidTransition.Ended:
                 EndFeatures();

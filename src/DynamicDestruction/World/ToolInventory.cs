@@ -18,7 +18,8 @@ internal sealed class ToolInventory
     private readonly Player _player;
     private readonly HashSet<string> _spent = new(StringComparer.Ordinal);
     private readonly Func<Item, bool> _isTorch;
-    private readonly Func<Item, bool> _isAvailableCharge, _isAvailablePack;
+    private readonly Func<Item, bool> _isAvailableCharge, _isAvailablePack, _isPreferred;
+    private string? _preferred;
 
     public ToolInventory(Player player, ManualLogSource log)
     {
@@ -29,6 +30,7 @@ internal sealed class ToolInventory
         _isAvailablePack = item => item.TemplateId == Pack && !_spent.Contains(item.Id) && _player.SearchController.IsItemKnown(item);
         _isAvailableCharge = item => item.TemplateId == Brick && !_spent.Contains(item.Id)
             && _player.SearchController.IsItemKnown(item);
+        _isPreferred = item => item.Id == _preferred;
     }
 
     public bool CanUse() => _player != null && _player.IsYourPlayer && !_player.IsInventoryOpened
@@ -36,7 +38,17 @@ internal sealed class ToolInventory
         && _player.SearchController != null;
 
     public Item? TorchItem() => CanUse() && _player.Equipment.TryFindItem(_isTorch, out var item) ? item : null;
-    public Item? ChargeItem(bool pack) => CanUse() && _player.Equipment.TryFindItem(pack ? _isAvailablePack : _isAvailableCharge, out var item) ? item : null;
+
+    // The charge in the quick slot just used, so that this one is spent and not another in the same rig.
+    public void Prefer(Item charge) => _preferred = charge.Id;
+
+    public Item? ChargeItem(bool pack)
+    {
+        if (!CanUse()) return null;
+        var available = pack ? _isAvailablePack : _isAvailableCharge;
+        if (_preferred != null && _player.Equipment.TryFindItem(_isPreferred, out var preferred) && available(preferred)) return preferred;
+        return _player.Equipment.TryFindItem(available, out var item) ? item : null;
+    }
 
     // Of the charge spent last.
     public ChargeRemoval Removal { get; private set; }

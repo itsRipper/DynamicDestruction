@@ -7,6 +7,7 @@ using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Pure.Geometry;
 using HarmonyLib;
+using SPTushonka.Reflection.Il2Cpp;
 using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using Batch = DeferredDecals.DeferredDecalRenderer.ManagedMesh;
@@ -47,19 +48,22 @@ internal sealed class BreachDecals
             foreach (var batch in _batches)
             {
                 if (batch.Mesh == null) continue;
+                var vertices = batch.Vertices.AsSpan();
+                var uvs0 = batch.Uvs0;
+                var uvs1 = batch.Uvs1;
+                var uvs2 = batch.Uvs2;
                 var dirty = false;
-                for (var i = 0; i + Cube <= batch.Vertices.Length; i += Cube)
+                for (var i = 0; i + Cube <= vertices.Length; i += Cube)
                 {
                     // EFT packs the projector centre in UV.w and its projection axis in UV1.xyz.
-                    if (batch.Vertices[i] == Vector3.zero) continue;
-                    var up = batch.Uvs1[i];
+                    if (Cleared(vertices[i])) continue;
+                    var up = uvs1[i];
                     var axis = new Vec3(up.x, up.y, up.z);
-                    var centre = new Vec3(batch.Uvs0[i].w, up.w, batch.Uvs2[i].w);
+                    var centre = new Vec3(uvs0[i].w, up.w, uvs2[i].w);
                     if (!OnOpening(wall.Frame, wall.Definition.Thickness, holes, centre, axis)) continue;
-                    var saved = new Vector3[Cube];
-                    Array.Copy(batch.Vertices, i, saved, 0, Cube);
-                    _hidden[(batch, i)] = (wall, saved);
-                    Array.Clear(batch.Vertices, i, Cube);
+                    var cube = vertices.Slice(i, Cube);
+                    _hidden[(batch, i)] = (wall, cube.ToArray());
+                    cube.Clear();
                     removed++;
                     dirty = true;
                 }
@@ -69,6 +73,8 @@ internal sealed class BreachDecals
         }
         catch (Exception error) { _log.LogError(TraceLine.Format("DD_DECALS_FAILED", ("error", error))); }
     }
+
+    private static bool Cleared(Vector3 vertex) => vertex.x == 0 && vertex.y == 0 && vertex.z == 0;
 
     private static bool OnOpening(WallFrame frame, double thickness, List<ConvexPolygon2> holes, Vec3 centre, Vec3 axis)
     {
@@ -92,8 +98,10 @@ internal sealed class BreachDecals
             cleared.Add(pair.Key);
             var (batch, offset) = pair.Key;
             // Slots cycle. Never overwrite a newer projector.
-            if (batch.Mesh == null || batch.Vertices[offset] != Vector3.zero) continue;
-            Array.Copy(pair.Value.Vertices, 0, batch.Vertices, offset, Cube);
+            if (batch.Mesh == null) continue;
+            var cube = batch.Vertices.AsSpan().Slice(offset, Cube);
+            if (!Cleared(cube[0])) continue;
+            pair.Value.Vertices.CopyTo(cube);
             dirty.Add(batch);
         }
         foreach (var key in cleared) _hidden.Remove(key);

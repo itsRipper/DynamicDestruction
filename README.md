@@ -8,10 +8,10 @@ Dynamic Destruction lets explosions, breaching charges, a sledgehammer and a blo
 
 | Item | Prapor LL1 | Use |
 |---|---:|---|
-| S-9 Black Sledgehammer | 45,000 RUB | Melee slot. One overhead slam opens plaster, drywall and wood. |
-| BT-43 Industrial Blowtorch | 15,000 RUB | Melee slot, quick slot or the blowtorch key. Hold fire close to a surface and trace a cut. |
-| TP-200 TNT brick | 35,000 RUB | TNT key while facing a wall, or "Place TNT" in a closed door's menu. |
-| C4 breaching pack | 65,000 RUB | C4 key while facing a wall, or "Place C4" in a closed door's menu. Opens a wider breach. |
+| S-9 Black Sledgehammer | 60,000 RUB | Melee slot. One overhead slam opens plaster, drywall and wood. |
+| BT-43 Industrial Blowtorch | 25,000 RUB | Melee slot, quick slot or the blowtorch key. Hold fire close to a surface and trace a cut. |
+| TP-200 TNT brick | 50,000 RUB | Quick slot or TNT key while facing a wall, or "Place TNT" in a closed door's menu. |
+| C4 breaching pack | 90,000 RUB | Quick slot or C4 key while facing a wall, or "Place C4" in a closed door's menu. Opens a wider breach. |
 
 ![C4 breaching pack](https://raw.githubusercontent.com/itsRipper/DynamicDestruction/main/media/C4.png)
 
@@ -56,7 +56,7 @@ Dynamic Destruction works in Fika 3.0 co-op raids. The host's game decides what 
 
 ## Installation
 
-Close the game and server, then extract `DynamicDestruction-2.0.0-SPT5.0.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
+Close the game and server, then extract `DynamicDestruction-2.0.1-SPT5.0.zip` into the SPT folder containing `EscapeFromTarkov.exe`.
 
 ## Configuration
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -28,22 +29,21 @@ internal sealed class SurfaceCatalog
     private bool TerrainBelow(Vec3 p) => TerrainSupport.Below(_terrain, p);
 
     // Main thread after discovery. Use actual terrain hits, including terrain holes.
-    public int IncludeOutdoor(List<WallDefinition> definitions)
+    public IEnumerator IncludeOutdoor(List<WallDefinition> definitions)
     {
-        var before = definitions.Count;
         Func<Vec3, bool> below = TerrainBelow;
         if (_ground != null)
             foreach (var (slab, definition) in _outdoor)
-                if (_ground.Breakable(slab, below))
-                {
-                    WallMaterials.Apply(definition, WallMaterials.Concrete);
-                    definitions.Add(definition);
-                }
+            {
+                yield return null;
+                if (!_ground.Breakable(slab, below)) continue;
+                WallMaterials.Apply(definition, WallMaterials.Concrete);
+                definitions.Add(definition);
+            }
         _captures.Clear();
         _ground = null;
         _outdoor.Clear();
         _terrain = Array.Empty<TerrainCollider>();
-        return definitions.Count - before;
     }
 
     private readonly Dictionary<string, Transform> _shells = new();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using DynamicDestruction.Pure.Geometry;
 
 namespace DynamicDestruction.Pure.Assets;
@@ -114,14 +115,13 @@ public sealed class GameMeshLibrary
             detail = "no mesh named " + name;
             return null;
         }
-        var matches = new List<MeshAsset>();
+        var matches = new List<Entry>();
         foreach (var entry in entries)
         {
-            MeshAsset asset;
-            try { asset = LoadEntry(entry); }
+            try { if (!entry.Known) LoadEntry(entry, false); }
             catch (NotSupportedException error) { detail = error.Message; return null; }
             catch (FormatException error) { detail = error.Message; return null; }
-            if (asset.VertexCount == vertexCount && asset.SubMeshes.Count == subMeshCount) matches.Add(asset);
+            if (entry.VertexCount == vertexCount && entry.SubMeshCount == subMeshCount) matches.Add(entry);
         }
         if (matches.Count > 1 && bounds.HasValue)
         {
@@ -129,7 +129,7 @@ public sealed class GameMeshLibrary
             var (center, extent) = bounds.Value;
             for (var i = matches.Count - 1; i >= 0; i--)
             {
-                var box = matches[i].LocalBoundsCenterExtent;
+                var box = matches[i].Bounds!;
                 if (!((center - new Vec3(box[0], box[1], box[2])).Length < 0.001 &&
                       (extent - new Vec3(box[3], box[4], box[5])).Length < 0.001)) matches.RemoveAt(i);
             }
@@ -152,25 +152,25 @@ public sealed class GameMeshLibrary
                 if (scene != null)
                 {
                     var reference = scene.Find(path, collider);
-                    foreach (var entry in entries)
-                        if (entry.Info.PathId == reference.Id && AssetName(entry.File) == reference.File &&
-                            entry.Loaded != null && matches.Contains(entry.Loaded))
+                    foreach (var entry in matches)
+                        if (entry.Info.PathId == reference.Id && AssetName(entry.File) == reference.File)
                         {
                             detail = "scene pointer";
-                            return entry.Loaded;
+                            return LoadEntry(entry);
                         }
                 }
             }
         }
+        var first = matches.Count > 0 ? LoadEntry(matches[0]) : null;
         for (var i = matches.Count - 1; i > 0; i--)
-            if (matches[0].SameGeometry(matches[i])) matches.RemoveAt(i);
+            if (first!.SameGeometry(LoadEntry(matches[i]))) matches.RemoveAt(i);
         if (matches.Count != 1)
         {
             detail = matches.Count + " of " + entries.Count + " meshes named " + name + " match vertices=" + vertexCount + " subMeshes=" + subMeshCount;
             return null;
         }
         detail = "ok";
-        return matches[0];
+        return first;
     }
 
 #if OFFLINE_TESTS
@@ -187,20 +187,23 @@ public sealed class GameMeshLibrary
     }
 #endif
 
-    private MeshAsset LoadEntry(Entry entry)
+    private MeshAsset LoadEntry(Entry entry, bool geometry = true)
     {
         lock (_gate)
         {
-            if (entry.Loaded != null) return entry.Loaded;
-            using var input = SerializedFileIndex.OpenShared(entry.File);
-            var asset = MeshAssetReader.Read(SerializedFileIndex.ReadExactly(input, entry.Info.ByteStart, checked((int)entry.Info.ByteSize)));
-            if (asset.IsStreamed)
+            var asset = entry.Loaded;
+            if (asset == null)
+            {
+                using var input = SerializedFileIndex.OpenShared(entry.File, 1);
+                asset = MeshAssetReader.Read(SerializedFileIndex.ReadExactly(input, entry.Info.ByteStart, checked((int)entry.Info.ByteSize)));
+                entry.Loaded = asset;
+            }
+            if (geometry && asset.IsStreamed && asset.VertexData.Length == 0)
             {
                 var resource = Path.Combine(_dataDirectory, Path.GetFileName(asset.StreamPath));
-                using var stream = SerializedFileIndex.OpenShared(resource);
+                using var stream = SerializedFileIndex.OpenShared(resource, 1);
                 asset.AttachStreamedData(SerializedFileIndex.ReadExactly(stream, checked((long)asset.StreamOffset), checked((int)asset.StreamSize)));
             }
-            entry.Loaded = asset;
             return asset;
         }
     }
@@ -215,6 +218,26 @@ public sealed class GameMeshLibrary
 
         public string File { get; }
         public SerializedObjectInfo Info { get; }
-        public MeshAsset? Loaded { get; set; }
+        // Known after the first read.
+        public int VertexCount { get; private set; }
+        public int SubMeshCount { get; private set; }
+        public float[]? Bounds => Volatile.Read(ref _bounds);
+        public bool Known => Bounds != null;
+
+        private float[]? _bounds;
+        private WeakReference<MeshAsset>? _loaded;
+
+        // Weak, so meshes read only for comparison can be freed; they add up to several hundred MB per raid.
+        public MeshAsset? Loaded
+        {
+            get => _loaded != null && _loaded.TryGetTarget(out var asset) ? asset : null;
+            set
+            {
+                _loaded = new WeakReference<MeshAsset>(value!);
+                VertexCount = value!.VertexCount;
+                SubMeshCount = value.SubMeshes.Count;
+                Volatile.Write(ref _bounds, value.LocalBoundsCenterExtent);
+            }
+        }
     }
 }

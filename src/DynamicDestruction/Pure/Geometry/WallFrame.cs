@@ -136,6 +136,38 @@ public sealed class ConvexPolygon2
         return FromLoose(polygon);
     }
 
+    // The area of Intersect with a counter-clockwise triangle, without building the polygon.
+    public double OverlapArea(Point2 a, Point2 b, Point2 c)
+    {
+        var capacity = 2 * (_points.Length + 3);
+        Span<Point2> polygon = stackalloc Point2[capacity];
+        Span<Point2> output = stackalloc Point2[capacity];
+        polygon[0] = a;
+        polygon[1] = b;
+        polygon[2] = c;
+        var count = 3;
+        for (var edge = 0; edge < _points.Length && count > 0; edge++)
+        {
+            var kept = 0;
+            for (var index = 0; index < count; index++)
+            {
+                var p = polygon[index];
+                var q = polygon[index + 1 == count ? 0 : index + 1];
+                var fp = Signed(edge, p);
+                var fq = Signed(edge, q);
+                if (fp <= 0) output[kept++] = p;
+                if ((fp < 0 && fq > 0) || (fp > 0 && fq < 0)) output[kept++] = p + (q - p) * (fp / (fp - fq));
+            }
+            var swap = polygon;
+            polygon = output;
+            output = swap;
+            count = kept;
+        }
+        var area = 0.0;
+        for (var index = 0; index < count; index++) area += polygon[index].Cross(polygon[index + 1 == count ? 0 : index + 1]);
+        return area / 2 <= 1e-8 ? 0 : area / 2;
+    }
+
     public ConvexPolygon2? ClipHalfPlane(Point2 origin, Point2 outward)
     {
         var output = new List<Point2>(_points.Length + 1);

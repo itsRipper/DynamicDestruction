@@ -1,10 +1,12 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using BepInEx.Logging;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Pure;
 using DynamicDestruction.Pure.Assets;
 using DynamicDestruction.Pure.Discovery;
 using DynamicDestruction.Pure.Geometry;
@@ -44,6 +46,10 @@ internal sealed class WallLoader
     private readonly LinkedList<WallLoad> _queue = new();
     private readonly object _lock = new();
     private bool _running;
+    // Neighbouring walls ask for the same meshes seconds apart, long after the first wall dropped those it does not use.
+    private const long RecentBytes = 48L << 20;
+    private readonly Queue<(MeshData Mesh, long Bytes)> _recent = new();
+    private long _recentBytes;
 
     public WallLoader(ManualLogSource log, RaidWork work, MeshSlotRegistry slots, Func<SceneIndex> scene, Action<LiveWall, int, double> ready)
     {
@@ -70,15 +76,30 @@ internal sealed class WallLoader
     public void Request(LiveWall wall)
     {
         if (wall.Status != WallStatus.Dormant || Library == null) return;
-        if (!wall.CandidatesAdded)
+        if (!wall.CandidatesAdded || wall.Candidates != null)
         {
-            try { _slots.AddCandidates(wall, _scene()); }
+            try { SpreadWork.Finish(wall.Candidates ?? _slots.Candidates(wall, _scene())); }
             catch (Exception exception) { _log.LogError(TraceLine.Format("DD_WALL_FAILED", ("wall", wall.Id), ("stage", "candidates"), ("error", exception.Message))); }
         }
+        wall.Candidates = null;
         wall.Status = WallStatus.Preparing;
         var load = wall.Load = new WallLoad(wall);
         lock (_lock) _queue.AddLast(load);
         Kick();
+    }
+
+    // The same for a wall nothing has hit yet, in steps. Null when it is loaded or on its way.
+    public IEnumerator? Ahead(LiveWall wall)
+    {
+        if (wall.Status != WallStatus.Dormant || wall.Candidates != null || Library == null) return null;
+        wall.Candidates = _slots.Candidates(wall, _scene());
+        return Steps();
+
+        IEnumerator Steps()
+        {
+            while (wall.Candidates is { } search && search.MoveNext()) yield return null;
+            Request(wall);
+        }
     }
 
     // A direct hit should not wait behind speculative nearby floors or blast scans.
@@ -153,19 +174,23 @@ internal sealed class WallLoader
             try
             {
                 var fingerprint = slot.Fingerprint;
-                var asset = library.Load(fingerprint.Name, fingerprint.VertexCount, fingerprint.SubMeshCount, out var detail,
-                    (fingerprint.Center, fingerprint.Extents), slot.Address);
-                var data = asset != null ? MeshData.FromAsset(asset) : null;
-                if (data != null && asset!.Packed && fingerprint.Layout != null && !fingerprint.Layout.SameAs(data.Layout))
-                    data = data.Repack(fingerprint.Layout);
-                var mismatch = data != null ? fingerprint.Mismatch(data) : detail;
-                if (data == null || mismatch != null)
+                if (fingerprint.Source == null || !fingerprint.Source.TryGetTarget(out var data))
                 {
-                    // Spatial candidates include props and meshes outside the scene files: they are left out
-                    // and the fit decides whether what is left is enough.
-                    slot.Unloadable = true;
-                    unloadable++;
-                    continue;
+                    var asset = library.Load(fingerprint.Name, fingerprint.VertexCount, fingerprint.SubMeshCount, out _,
+                        (fingerprint.Center, fingerprint.Extents), slot.Address);
+                    data = asset != null ? MeshData.FromAsset(asset) : null;
+                    if (data != null && asset!.Packed && fingerprint.Layout != null && !fingerprint.Layout.SameAs(data.Layout))
+                        data = data.Repack(fingerprint.Layout);
+                    if (data == null || fingerprint.Mismatch(data) != null)
+                    {
+                        // Spatial candidates include props and meshes outside the scene files: they are left out
+                        // and the fit decides whether what is left is enough.
+                        slot.Unloadable = true;
+                        unloadable++;
+                        continue;
+                    }
+                    fingerprint.Source = new WeakReference<MeshData>(data);
+                    Keep(data);
                 }
                 slot.Part = new SurgeryPart(fingerprint.Name, slot.Role, -1, data, slot.LocalToWorld, slot.Uses.ToArray());
                 loaded++;
@@ -188,9 +213,9 @@ internal sealed class WallLoader
             var visual = new List<string?>(slots.Length);
             foreach (var slot in slots)
             {
-                if (slot.Part == null) continue;
+                if (slot.Part is not { } part) continue;
                 used.Add(slot);
-                parts.Add(slot.Part);
+                parts.Add(part);
                 shells.Add(slot.ShellKey);
                 ballistic.Add(slot.Ballistic);
                 visual.Add(slot.VisualMaterial);
@@ -214,6 +239,14 @@ internal sealed class WallLoader
         _work.Post(() => Prepared(load, failure, loaded, ms, fitted, selected, fitText));
     }
 
+    private void Keep(MeshData mesh)
+    {
+        var bytes = mesh.Bytes;
+        _recent.Enqueue((mesh, bytes));
+        _recentBytes += bytes;
+        while (_recentBytes > RecentBytes) _recentBytes -= _recent.Dequeue().Bytes;
+    }
+
     private void Prepared(WallLoad load, string? failure, int loaded, double ms, WallDefinition? fitted, HashSet<MeshSlot>? selected, string? fit)
     {
         if (!load.Current) return;
@@ -223,6 +256,7 @@ internal sealed class WallLoader
             // Panels that do not fit their meshes are expected (trusses, invisible blockers): they stay intact.
             wall.Protected = fitted != null && WallMaterials.Fortified(fitted);
             wall.Status = WallStatus.Failed;
+            foreach (var slot in load.Slots) slot.Release();
             DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_SKIPPED", ("wall", wall.Id), ("reason", failure.Length > 200 ? failure.Substring(0, 200) : failure)));
             return;
         }
@@ -234,6 +268,7 @@ internal sealed class WallLoader
                     {
                         wall.Slots.Remove(slot);
                         slot.Walls.Remove(wall);
+                        slot.Release();
                     }
             wall.Refit(fitted);
             wall.Shells.Clear();

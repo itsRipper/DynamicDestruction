@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
+using System.Runtime.CompilerServices;
 
 namespace DynamicDestruction.Pure.Culling;
 
@@ -25,6 +26,8 @@ public sealed class BreachSelector
     public Vec3 Min(int id) => _min[id];
     public Vec3 Max(int id) => _max[id];
 
+    // 512 = AggressiveOptimization, a name older APIs lack: .NET would otherwise compile the long loop again halfway.
+    [MethodImpl((MethodImplOptions)512)]
     public int Select(IReadOnlyList<HalfSpace> cone, IReadOnlyList<int>? candidates, ForcedSet into)
     {
         if (candidates == null)

@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using Comfort.Common;
 using DynamicDestruction.Pure.Audio;
 using UnityEngine;
@@ -7,9 +8,12 @@ namespace DynamicDestruction.World;
 // What a placed charge does between seating and detonation: the C4 is keyed in and beeps faster
 // down to a steady tone; the TNT fuse is lit and sparks at its top edge.
 // Everything lives under the charge prop and is removed before the prop returns to EFT's pool.
-// The clips belong to one raid: kept across raids, they stop playing after the first one.
+// The clips belong to one raid and are made at its first charge: kept across raids, or made while a raid loads, they stay silent.
 internal sealed class ChargeCues
 {
+    // Calculated on a worker when the first raid loads.
+    private static Task<float[][]>? _calculated;
+    private readonly Task<float[][]> _samples = _calculated ??= Task.Run(Synthesize);
     private AudioClip? _strap, _tape, _armed, _ignite, _hiss, _beep, _tone;
     private AudioClip[]? _keys;
 
@@ -215,18 +219,25 @@ internal sealed class ChargeCues
         _keys = null;
     }
 
+    private static float[][] Synthesize() => new[]
+    {
+        ChargeSynth.Strap(), ChargeSynth.Tape(), ChargeSynth.Armed(), ChargeSynth.Ignite(), ChargeSynth.Fuse(), ChargeSynth.Beep(0.45),
+        ChargeSynth.Beep(0.055), ChargeSynth.Key(2350), ChargeSynth.Key(2500), ChargeSynth.Key(2650),
+    };
+
     private void Build()
     {
         if (_beep != null) return;
-        _strap = Clip("dd_strap", ChargeSynth.Strap());
-        _tape = Clip("dd_tape", ChargeSynth.Tape());
-        _armed = Clip("dd_armed", ChargeSynth.Armed());
-        _ignite = Clip("dd_ignite", ChargeSynth.Ignite());
-        _hiss = Clip("dd_fuse", ChargeSynth.Fuse());
-        _tone = Clip("dd_tone", ChargeSynth.Beep(0.45));
-        _keys = new[] { Clip("dd_key1", ChargeSynth.Key(2350)), Clip("dd_key2", ChargeSynth.Key(2500)),
-            Clip("dd_key3", ChargeSynth.Key(2350)), Clip("dd_key4", ChargeSynth.Key(2650)) };
-        _beep = Clip("dd_beep", ChargeSynth.Beep(0.055));
+        var samples = _samples.Result;
+        _strap = Clip("dd_strap", samples[0]);
+        _tape = Clip("dd_tape", samples[1]);
+        _armed = Clip("dd_armed", samples[2]);
+        _ignite = Clip("dd_ignite", samples[3]);
+        _hiss = Clip("dd_fuse", samples[4]);
+        _tone = Clip("dd_tone", samples[5]);
+        _beep = Clip("dd_beep", samples[6]);
+        var low = Clip("dd_key1", samples[7]);
+        _keys = new[] { low, Clip("dd_key2", samples[8]), low, Clip("dd_key4", samples[9]) };
     }
 
     private static AudioClip Clip(string name, float[] samples)

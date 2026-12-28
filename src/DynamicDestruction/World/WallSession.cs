@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
@@ -7,6 +8,7 @@ using Comfort.Common;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
 using DynamicDestruction.Network;
+using DynamicDestruction.Pure;
 using DynamicDestruction.Pure.Assets;
 using DynamicDestruction.Pure.Structure;
 using DynamicDestruction.Pure.Walls;
@@ -36,6 +38,12 @@ internal sealed partial class WallSession
     private readonly Func<SceneIndex> _sceneSource;
     private readonly Action<LiveWall> _collapseWall;
     private readonly NetRole _role;
+    private readonly Func<bool> _playing;
+    private readonly SpreadWork _spread;
+    private readonly PropCatalog _props;
+    private readonly List<LiveWall> _open = new();
+    // Every wall whose state ever changed, in _walls order. Streets has 17,000 walls; a raid damages a few dozen.
+    private readonly List<LiveWall> _damaged = new();
     private bool _discoveryDone;
     private float _nextPrewarm;
     private float _lastCollapseSound = -10;
@@ -47,8 +55,12 @@ internal sealed partial class WallSession
     private SurfaceCatalog? _catalog;
     private CollapseDirector? _collapse;
 
-    public WallSession(ManualLogSource log, Settings settings, string location, NetRole role)
+    public WallSession(ManualLogSource log, Settings settings, string location, NetRole role, Func<bool> playing)
     {
+        _playing = playing;
+        _spread = new SpreadWork((job, error) => log.LogError(TraceLine.Format("DD_WALL_FAILED", ("stage", job), ("error", error.ToString()))),
+            (job, ms) => DetailLog.Source?.LogInfo(TraceLine.Format("DD_SLOW_STEP", ("job", job), ("ms", ms), ("frame", Time.frameCount))));
+        _props = new PropCatalog(_rules.Vehicles);
         _role = role;
         _log = log;
         _settings = settings;
@@ -66,7 +78,7 @@ internal sealed partial class WallSession
     public void Start(Player? player)
     {
         Explosions.Exploded += OnExplosion;
-        var effects = _effects = new OpeningEffects(_log, _settings, _sceneSource);
+        var effects = _effects = new OpeningEffects(_log, _settings, _work, _sceneSource);
         _rebuilds = new RebuildPipeline(_log, _work, _slots, effects, () => _collapse?.MarkDirty());
         if (player != null)
         {
@@ -76,12 +88,15 @@ internal sealed partial class WallSession
             HammerSlam.Whoosh = _tools.Swing;
             HammerSlam.Begin(player);
         }
+        _spread.Add("game-classes", Precompile.WrapperSteps());
         _scene = new SceneIndex(effects.RubbleCandidate);
         if (_settings.BreachVisibility.Value)
         {
             _breach = new BreachVisibility(_log, _settings.BreachVisibilityBake.Value);
             _breach.Activate();
+            _spread.Add("culling-index", _breach.Index());
         }
+        if (effects.Warm() is { } warm) _spread.Add("debris", warm);
         StartDiscovery();
     }
 
@@ -157,12 +172,8 @@ internal sealed partial class WallSession
                     graph = StructureGraph.Build(elements, destructible);
                     graphMs = graphTimer.Elapsed.TotalMilliseconds;
                 }
-                work.Post(() =>
-                {
-                    var outdoor = catalog.IncludeOutdoor(definitions);
-                    AddDiscovered(catalog, definitions, summary + " terrainAdded=" + outdoor);
-                    if (graph != null) StartStructure(graph, elements, anchors.Count, graphMs);
-                });
+                work.Post(() => _spread.Add("discovered", AddDiscovered(catalog, definitions, summary,
+                    () => { if (graph != null) StartStructure(graph, elements, anchors.Count, graphMs); })));
             }
             catch (OperationCanceledException) { }
             catch (Exception exception)
@@ -179,18 +190,30 @@ internal sealed partial class WallSession
     private void Add(LiveWall wall)
     {
         wall.Ordinal = _walls.Count;
+        wall.Damaged = OnDamaged;
         _walls.Add(wall);
         _byId[wall.Id] = wall;
         _index.Add(wall.Box.Min, wall.Box.Max);
     }
 
-    private void AddDiscovered(SurfaceCatalog catalog, List<WallDefinition> definitions, string summary)
+    private void OnDamaged(LiveWall wall)
     {
-        var timer = Stopwatch.StartNew();
+        var at = _damaged.Count;
+        while (at > 0 && _damaged[at - 1].Ordinal > wall.Ordinal) at--;
+        if (at == 0 || _damaged[at - 1] != wall) _damaged.Insert(at, wall);
+    }
+
+    // One panel per step: together they took 200 ms on Customs.
+    private IEnumerator AddDiscovered(SurfaceCatalog catalog, List<WallDefinition> definitions, string summary, Action done)
+    {
+        var indoor = definitions.Count;
+        var outdoor = catalog.IncludeOutdoor(definitions);
+        while (outdoor.MoveNext()) yield return null;
         var added = 0;
         var floors = 0;
         foreach (var definition in definitions)
         {
+            yield return null;
             var wall = new LiveWall(definition) { Status = WallStatus.Dormant };
             try
             {
@@ -206,7 +229,8 @@ internal sealed partial class WallSession
             if (Math.Abs(wall.Frame.Normal.Y) >= 0.7) floors++;
         }
         _discoveryDone = true;
-        _log.LogInfo(TraceLine.Format("DD_DISCOVERY", ("walls", added), ("floors", floors), ("slots", _slots.Count), ("resolveMs", timer.Elapsed.TotalMilliseconds), ("result", summary)));
+        _log.LogInfo(TraceLine.Format("DD_DISCOVERY", ("walls", added), ("floors", floors), ("slots", _slots.Count), ("result", summary + " terrainAdded=" + (definitions.Count - indoor))));
+        done();
     }
 
     private void StartStructure(StructureGraph graph, List<WallDefinition> elements, int anchors, double graphMs)
@@ -259,7 +283,9 @@ internal sealed partial class WallSession
         if (Time.unscaledTime >= _nextPrewarm) Prewarm();
         if (_breach != null) UpdateBreach();
         _doors.Tick();
-        if (_scene != null && !_scene.Done && _scene.Step(2)) SceneReady();
+        var budget = SpreadWork.Budget(Time.unscaledDeltaTime, !_playing(), _open.Count != 0 && _breach is { Ready: false });
+        if (_scene is not { Done: false }) _spread.Step(budget);
+        else if (_scene.Step(budget)) SceneReady();
         _effects.Tick();
         _tools?.Tick();
         _effects.Breach.Tick();
@@ -290,7 +316,7 @@ internal sealed partial class WallSession
         _work.RunPosted();
         _rebuilds.PollBakes();
         var busy = _rebuilds.Baking;
-        foreach (var wall in _walls)
+        foreach (var wall in _damaged)
         {
             if (wall.State.Revision == wall.AppliedRevision) continue;
             switch (wall.Status)
@@ -314,7 +340,7 @@ internal sealed partial class WallSession
     {
         _nextPrewarm = Time.unscaledTime + PrewarmSeconds;
         var radius = _settings.PrewarmRadius.Value;
-        if (radius <= 0 || _loader.Library == null || _loader.Queued > 4) return;
+        if (radius <= 0 || _loader.Library == null || !_scene!.Done || _loader.Queued + _spread.Count > 4) return;
         var requested = 0;
         var camera = Camera.main;
         if (camera != null) requested = PrewarmAround(camera.transform.position, radius, requested);
@@ -331,8 +357,8 @@ internal sealed partial class WallSession
         foreach (var id in _query)
         {
             if (requested >= 4) break;
-            if (_walls[id].Status != WallStatus.Dormant) continue;
-            _loader.Request(_walls[id]);
+            if (_loader.Ahead(_walls[id]) is not { } steps) continue;
+            _spread.Add("candidates", steps);
             requested++;
         }
         return requested;
@@ -340,18 +366,15 @@ internal sealed partial class WallSession
 
     private void UpdateBreach()
     {
-        _breach!.Poll();
-        var open = false;
-        foreach (var wall in _walls)
-            if (wall.IsOpen) { open = true; break; }
-        if (!open)
+        _open.Clear();
+        foreach (var wall in _damaged)
+            if (wall.IsOpen) _open.Add(wall);
+        if (_open.Count == 0)
         {
             if (_breach!.ForcedCount > 0) _breach.ReleaseAll();
             return;
         }
-        var camera = Camera.main;
-        if (camera == null) return;
-        try { _breach!.Update(_walls, camera); }
+        try { _breach!.Update(_open); }
         catch (Exception exception)
         {
             _log.LogError(TraceLine.Format("DD_BREACH_VIS_FAILED", ("error", exception.ToString())));
@@ -369,29 +392,11 @@ internal sealed partial class WallSession
             BlowDoor(wall, wall.LastBlast.Value, wall.LastStrength, null);
         if (_settings.HideAttachedProps.Value && wall.DoorAnchor == null)
         {
-            try
-            {
-                wall.Props = new AttachedPropSet(wall, _rules.Vehicles);
-                wall.Props.Scan(Scene(), _log);
-            }
-            catch (Exception exception)
-            {
-                wall.Props = null;
-                _log.LogError(TraceLine.Format("DD_PROPS_FAILED", ("wall", wall.Id), ("stage", "scan"), ("error", exception.Message)));
-            }
+            wall.Props = new AttachedPropSet(wall, _props);
+            _spread.Add("props", wall.Props.Scan(Scene()));
         }
         DetailLog.Source?.LogInfo(TraceLine.Format("DD_WALL_READY", ("wall", wall.Id), ("meshes", wall.Slots.Count), ("loaded", loaded),
             ("renderers", wall.Renderers.Count), ("ms", ms)));
-        if (_breach != null)
-        {
-            try { _breach.Prepare(new[] { wall }); }
-            catch (Exception exception)
-            {
-                _log.LogError(TraceLine.Format("DD_BREACH_VIS_FAILED", ("stage", "prepare"), ("error", exception.ToString())));
-                _breach.Shutdown();
-                _breach = null;
-            }
-        }
         _work.Wake = true;
     }
 
@@ -455,6 +460,7 @@ internal sealed partial class WallSession
         // Stop new work and invalidate everything queued before any cleanup can throw.
         _work.End();
         _loader.Clear();
+        _spread.Clear();
         Explosions.Exploded -= OnExplosion;
         if (_role != NetRole.Local) LogNetwork();
         if (_tools != null)

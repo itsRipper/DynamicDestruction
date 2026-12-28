@@ -187,7 +187,8 @@ internal static class HammerSlam
     // procedural animation (VisualPass), so the pose is read like the rig's own animation.
     private static void AfterAnimators(Player player)
     {
-        if (_player == null || player != _player) return;
+        // Runs for every bot too; comparing pointers spares them Unity's native comparison.
+        if (_player is null || player.Pointer != _player.Pointer || _player == null) return;
         if (_player.HandsController is not Player.KnifeController knife || knife.Item?.StringTemplateId != ToolIds.Hammer)
         {
             if (_knife != null) Release();

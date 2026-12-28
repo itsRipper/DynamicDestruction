@@ -27,7 +27,7 @@ internal sealed class WallRuntime : IRaidFeature, IRaidTick
             return;
         }
         if (SceneRenderers.Stripped) _log.LogInfo(TraceLine.Format("DD_HEADLESS_HOST", ("keptRenderers", SceneRenderers.Count)));
-        var session = new WallSession(_log, _settings, raid.World.LocationId ?? "", role);
+        var session = new WallSession(_log, _settings, raid.World.LocationId ?? "", role, () => raid.Started);
         Session = session;
         raid.OnEnd(() =>
         {

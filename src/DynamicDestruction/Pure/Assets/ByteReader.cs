@@ -51,8 +51,7 @@ public sealed class ByteReader
 
     public float F32()
     {
-        var bits = U32();
-        return BitConverter.ToSingle(BitConverter.GetBytes(bits), 0);
+        return BitConverter.Int32BitsToSingle(I32());
     }
 
     public byte[] Bytes(int count)

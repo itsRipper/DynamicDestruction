@@ -1,14 +1,12 @@
-using System;
+using System.Collections;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Text;
 using BepInEx.Logging;
 using DynamicDestruction.Diagnostics;
 using DynamicDestruction.Framework;
+using DynamicDestruction.Pure;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
-using EFT;
-using EFT.Interactive;
 using UnityEngine;
 
 namespace DynamicDestruction.World;
@@ -17,8 +15,6 @@ namespace DynamicDestruction.World;
 // GameObject: Perfect Culling only toggles Renderer.enabled.
 internal sealed class AttachedPropSet
 {
-    private const float MaxExtent = 8f;
-
     private readonly LiveWall _wall;
     private readonly List<Candidate> _candidates = new();
     private readonly List<GameObject> _hidden = new();
@@ -35,28 +31,59 @@ internal sealed class AttachedPropSet
         public WallBox Box { get; }
     }
 
-    private readonly VehicleFilter _vehicles;
-    public AttachedPropSet(LiveWall wall, VehicleFilter vehicles)
+    private readonly PropCatalog _props;
+    private IEnumerator? _scan;
+
+    public AttachedPropSet(LiveWall wall, PropCatalog props)
     {
         _wall = wall;
-        _vehicles = vehicles;
+        _props = props;
     }
 
-    public int CandidateCount => _candidates.Count;
+    // One object per step; an opening finishes what is left.
+    public IEnumerator Scan(SceneIndex index) => _scan = Steps(index);
 
-    public void Scan(SceneIndex index, ManualLogSource log)
+    private IEnumerator Steps(SceneIndex index)
     {
-        var timer = Stopwatch.StartNew();
-        var slab = SlabBounds();
-        var seen = new HashSet<GameObject>();
         var items = new List<SceneIndex.Item>();
-        index.Query(slab, items);
-        foreach (var item in items) Consider(item.Target, seen);
-        DetailLog.Source?.LogInfo(TraceLine.Format("DD_PROPS_SCAN", ("wall", _wall.Id), ("examined", items.Count), ("candidates", _candidates.Count), ("ms", timer.Elapsed.TotalMilliseconds)));
+        index.Query(SlabBounds(), items);
+        var seen = new HashSet<int>();
+        HashSet<Transform>? parents = null;
+        foreach (var item in items)
+        {
+            if (!seen.Add(item.Owner)) continue;
+            yield return null;
+            if (item.Target == null || _props.Describe(item) is not { } corners) continue;
+            var box = WallBox.Around(_wall.Frame, corners);
+            if (AttachedProps.NearSlab(_wall.Definition, box) && Hangs(item.Target, parents ??= WallParents())) _candidates.Add(new Candidate(item.Target, box));
+        }
+        DetailLog.Source?.LogInfo(TraceLine.Format("DD_PROPS_SCAN", ("wall", _wall.Id), ("examined", seen.Count), ("candidates", _candidates.Count)));
+    }
+
+    // Meshes the wall cuts (found by the spatial search, anywhere in the hierarchy) are the wall, and
+    // so is anything whose deactivation would take them along.
+    private HashSet<Transform> WallParents()
+    {
+        var parents = new HashSet<Transform>();
+        foreach (var slot in _wall.Slots)
+            foreach (var owner in slot.Owners)
+                for (var node = owner != null ? owner.transform : null; node != null && parents.Add(node); node = node.parent) { }
+        return parents;
+    }
+
+    private bool Hangs(GameObject target, HashSet<Transform> wallParents)
+    {
+        var node = target.transform;
+        if (!target.activeInHierarchy || wallParents.Contains(node)) return false;
+        foreach (var shell in _wall.PropShells)
+            if (node.IsChildOf(shell)) return false;
+        return true;
     }
 
     public void Apply(IReadOnlyList<ConvexPolygon2> holes, ManualLogSource log)
     {
+        if (_scan != null) SpreadWork.Finish(_scan);
+        _scan = null;
         var hide = new HashSet<GameObject>();
         int grounded = 0, large = 0;
         var names = new StringBuilder();
@@ -98,53 +125,6 @@ internal sealed class AttachedPropSet
         _hidden.Clear();
     }
 
-    private void Consider(GameObject target, HashSet<GameObject> seen)
-    {
-        if (!seen.Add(target) || !target.activeInHierarchy) return;
-        if (_vehicles.Contains(target.transform, target.GetComponent<MeshFilter>()?.sharedMesh) ||
-            SurfacePolicy.LightingVolume(target.name)) return;
-        foreach (var shell in _wall.PropShells)
-            if (target.transform.IsChildOf(shell)) return;
-        // Meshes the wall cuts (found by the spatial search, anywhere in the hierarchy) are the wall, and
-        // so is anything whose deactivation would take them along.
-        foreach (var slot in _wall.Slots)
-            foreach (var owner in slot.Owners)
-                if (owner != null && owner.transform.IsChildOf(target.transform)) return;
-        // Never touch dynamic or interactive things: players, bots, loot, doors, switches, physics props.
-        if (target.GetComponentInParent<Rigidbody>() != null || target.GetComponentInParent<CharacterController>() != null
-            || target.GetComponentInParent<InteractableObject>() != null || target.GetComponentInParent<Player>() != null) return;
-        if (!SubtreeBounds(target, out var bounds)) return;
-        var size = bounds.size;
-        if (size.x > MaxExtent || size.y > MaxExtent || size.z > MaxExtent) return;
-        var box = WallBox.Around(_wall.Frame, Corners(bounds));
-        if (!AttachedProps.NearSlab(_wall.Definition, box)) return;
-        _candidates.Add(new Candidate(target, box));
-    }
-
-    // A parent holding many props gets a large box and is kept; its children are judged on their own.
-    private static bool SubtreeBounds(GameObject target, out Bounds bounds)
-    {
-        bounds = default;
-        var any = false;
-        foreach (var renderer in target.GetComponentsInChildren<Renderer>())
-            Add(ref bounds, ref any, renderer.bounds);
-        if (SceneRenderers.Stripped)
-            foreach (var filter in target.GetComponentsInChildren<MeshFilter>())
-                if (filter.GetComponent<Renderer>() == null && SceneRenderers.TryGet(filter, out var kept)) Add(ref bounds, ref any, kept.Bounds);
-        foreach (var collider in target.GetComponentsInChildren<Collider>())
-            if (!collider.isTrigger && collider.enabled) Add(ref bounds, ref any, collider.bounds);
-        foreach (var light in target.GetComponentsInChildren<Light>())
-            Add(ref bounds, ref any, new Bounds(light.transform.position, Vector3.one * 0.1f));
-        return any;
-    }
-
-    private static void Add(ref Bounds bounds, ref bool any, Bounds b)
-    {
-        if (b.size == Vector3.zero && b.center == Vector3.zero) return;
-        if (any) bounds.Encapsulate(b);
-        else { bounds = b; any = true; }
-    }
-
     private Bounds SlabBounds()
     {
         var definition = _wall.Definition;
@@ -158,15 +138,5 @@ internal sealed class AttachedPropSet
             bounds.Encapsulate(UnityMeshes.Vector(_wall.Frame.World(new Point2(max.U, min.V), depth)));
         }
         return bounds;
-    }
-
-    private static Vec3[] Corners(Bounds b)
-    {
-        var min = b.min;
-        var max = b.max;
-        var corners = new Vec3[8];
-        for (var index = 0; index < 8; index++)
-            corners[index] = new Vec3((index & 1) == 0 ? min.x : max.x, (index & 2) == 0 ? min.y : max.y, (index & 4) == 0 ? min.z : max.z);
-        return corners;
     }
 }

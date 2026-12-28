@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using DynamicDestruction.Pure.Culling;
 using DynamicDestruction.Pure.Geometry;
 using DynamicDestruction.Pure.Walls;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -12,7 +13,7 @@ namespace DynamicDestruction.World;
 
 // Read-only view of Perfect Culling's baked cells. The sampler's own query and
 // decompressor share state with its worker threads, so this reads the packed cell bounds directly with a
-// private decompressor (own zlib stream and buffers), main thread only.
+// private decompressor (own zlib stream and buffers), main thread only except for Index.
 internal sealed class CullingBake : IDisposable
 {
     private readonly PackedCullingGridData _data;
@@ -20,6 +21,7 @@ internal sealed class CullingBake : IDisposable
     private PackedCullingGridData.IndexDataDecompressor? _decompressor;
     private readonly CullingCellReadCallback _callback;
     private Sink? _sink;
+    private CellGrid? _grid;
 
     public delegate void Sink(PerfectCullingCrossSceneGroup group, ReadOnlySpan<ushort> indices);
 
@@ -46,46 +48,39 @@ internal sealed class CullingBake : IDisposable
         return new CullingBake(data, mapping);
     }
 
-    public List<(int Cell, WallBox Box)> CellsNear(WallFrame frame, WallBox region) =>
-        CellsNear(new[] { (frame, region) }, CancellationToken.None)[0];
-
-    // One pass over all cells for several walls (~200k cells, ~200 ms; run on a worker). Reads pinned memory
-    // owned by the grid: callers must stop it before teardown, so cancel is checked every 1024 cells.
-    public List<List<(int Cell, WallBox Box)>> CellsNear(IReadOnlyList<(WallFrame Frame, WallBox Region)> walls, CancellationToken cancel)
+    // On a worker: one pass over ~200k cells. Reads pinned memory owned by the grid: callers must stop it before
+    // teardown, so cancel is checked every 1024 cells.
+    public void Index(CancellationToken cancel)
     {
         using var scope = MainThread.AttachToIl2Cpp();
-        var result = new List<List<(int, WallBox)>>(walls.Count);
-        var aabbs = new (Vec3 Min, Vec3 Max)[walls.Count];
-        for (var index = 0; index < walls.Count; index++)
-        {
-            result.Add(new List<(int, WallBox)>());
-            aabbs[index] = WorldBounds(walls[index].Frame, walls[index].Region);
-        }
-        var corners = new Vec3[8];
+        var grid = new CellGrid();
         var count = _data.NumCells;
         for (var cell = 0; cell < count; cell++)
         {
             if ((cell & 1023) == 0) cancel.ThrowIfCancellationRequested();
             // Only fields and managed maths: Unity's Bounds and Vector3 members are native calls, 200k times over.
             var bounds = _data.GetCellBounds(cell);
-            var center = UnityMeshes.Vec(bounds.center);
-            var half = UnityMeshes.Vec(bounds.size) * 0.5;
-            var radius = half.Length;
-            for (var index = 0; index < walls.Count; index++)
-            {
-                if (!Near(center, radius, aabbs[index])) continue;
-                Corners(center, half, bounds.rotation, corners);
-                var box = WallBox.Around(walls[index].Frame, corners);
-                if (box.Overlaps(walls[index].Region)) result[index].Add((cell, box));
-            }
+            grid.Add(cell, UnityMeshes.Vec(bounds.center), UnityMeshes.Vec(bounds.size).Length * 0.5);
+        }
+        _grid = grid;
+    }
+
+    public List<(int Cell, WallBox Box)> CellsNear(WallFrame frame, WallBox region)
+    {
+        var result = new List<(int, WallBox)>();
+        var near = new List<int>();
+        var (min, max) = WorldBounds(frame, region);
+        _grid!.Query(min, max, near);
+        var corners = new Vec3[8];
+        foreach (var cell in near)
+        {
+            var bounds = _data.GetCellBounds(cell);
+            Corners(UnityMeshes.Vec(bounds.center), UnityMeshes.Vec(bounds.size) * 0.5, bounds.rotation, corners);
+            var box = WallBox.Around(frame, corners);
+            if (box.Overlaps(region)) result.Add((cell, box));
         }
         return result;
     }
-
-    private static bool Near(Vec3 center, double radius, (Vec3 Min, Vec3 Max) box) =>
-        center.X - radius <= box.Max.X && center.X + radius >= box.Min.X &&
-        center.Y - radius <= box.Max.Y && center.Y + radius >= box.Min.Y &&
-        center.Z - radius <= box.Max.Z && center.Z + radius >= box.Min.Z;
 
     private static (Vec3 Min, Vec3 Max) WorldBounds(WallFrame frame, WallBox box)
     {
